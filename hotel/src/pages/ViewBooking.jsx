@@ -1,6 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { callApi } from '../services/api';
+const formatDateTime = (value) => {
+    if (!value) return '-';
+    return new Date(value.replace(' ', 'T')).toLocaleString('en-IN', {
+        day: '2-digit', month: '2-digit', year: 'numeric',
+        hour: '2-digit', minute: '2-digit', hour12: true
+    });
+};
 
 export default function ViewBooking() {
     const { clientCode, id } = useParams();
@@ -29,6 +36,12 @@ export default function ViewBooking() {
     const [isCheckoutModalOpen, setIsCheckoutModalOpen] = useState(false);
     const [checkoutStep, setCheckoutStep] = useState(1);
     const [checkoutData, setCheckoutData] = useState(null);
+	const [txInvoiceTotal, setTxInvoiceTotal] = useState(0);
+    const [txCashTotal, setTxCashTotal] = useState(0);
+    const [txOnlineTotal, setTxOnlineTotal] = useState(0);
+    const [txPaidTotal, setTxPaidTotal] = useState(0);
+	const [txInvoices, setTxInvoices] = useState([]);
+	const [restaurant, setRestaurant] = useState({ invoice: 0, cash: 0, online: 0, paid: 0, list: [] });
     const [checkoutIdsString, setCheckoutIdsString] = useState('');
     const [checkoutPaymentMode, setCheckoutPaymentMode] = useState('cash');
     const [checkoutCashAmount, setCheckoutCashAmount] = useState('');
@@ -95,8 +108,20 @@ export default function ViewBooking() {
                 client_code: activeClientCode 
             }));
             
-            const results = await Promise.all(promises);
+                        const results = await Promise.all(promises);
             const fetchedBookings = results.filter(res => res && !res.error && res.booking);
+
+            const restResults = await Promise.all(bookingIds.map(bId =>
+                callApi('calculate_checkout', { booking_id: bId, client_code: activeClientCode })
+            ));
+            const sum = key => restResults.reduce((t, r) => t + Number(r?.[key] || 0), 0);
+            setRestaurant({
+                invoice: sum('tx_invoice_total'),
+                cash: sum('tx_cash_total'),
+                online: sum('tx_online_total'),
+                paid: sum('tx_paid_total'),
+                list: restResults.flatMap(r => r?.tx_invoices || r?.tx_rows || [])
+            });
 
             if (fetchedBookings.length > 0) {
                 setBookingsList(fetchedBookings);
@@ -109,6 +134,7 @@ export default function ViewBooking() {
             setLoading(false);
         }
     };
+	
     const handleAddPaymentSubmit = async (e) => {
         e.preventDefault();
         setPaymentError('');
@@ -198,14 +224,40 @@ procResults.forEach((procRes, index) => {
 const subtotal = totalRoomCharges + totalGst + totalServiceCharges;
 const finalPayable = subtotal - totalAdvanceDeduction;
 
-setCheckoutData({
-    total_room_charges: totalRoomCharges.toFixed(2),
-    gst_amount: totalGst.toFixed(2),
-    total_service_charges: totalServiceCharges.toFixed(2),
-    subtotal: subtotal.toFixed(2),
-    advance_paid_deduction: totalAdvanceDeduction.toFixed(2),
-    final_payable_amount: finalPayable > 0 ? finalPayable.toFixed(2) : '0.00'
-});
+let totalTxInvoice = 0;
+            let totalTxCash = 0;
+            let totalTxOnline = 0;
+            let totalTxPaid = 0;
+            let totalTxInvalid = 0;
+
+            calcResults.forEach((res) => {
+                if (res) {
+                    totalTxInvoice += parseFloat(res.tx_invoice_total || 0);
+                    totalTxCash += parseFloat(res.tx_cash_total || 0);
+                    totalTxOnline += parseFloat(res.tx_online_total || 0);
+                    totalTxPaid += parseFloat(res.tx_paid_total || 0);
+                    totalTxInvalid += parseInt(res.tx_invalid_count || 0, 10);
+                }
+            });
+
+            setTxInvoiceTotal(totalTxInvoice);
+            setTxCashTotal(totalTxCash);
+            setTxOnlineTotal(totalTxOnline);
+            setTxPaidTotal(totalTxPaid);
+			setTxInvoices(calcResults.flatMap(res => res?.tx_invoices || res?.tx_rows || []));
+            setCheckoutIdsString(JSON.stringify(combinedCheckoutIds));
+            const restaurantDue = Math.max(totalTxInvoice - totalTxPaid, 0);
+const grandPayable = finalPayable + restaurantDue;
+            setCheckoutData({
+                total_room_charges: totalRoomCharges.toFixed(2),
+                gst_amount: totalGst.toFixed(2),
+                total_service_charges: totalServiceCharges.toFixed(2),
+                subtotal: subtotal.toFixed(2),
+                advance_paid_deduction: totalAdvanceDeduction.toFixed(2),
+                restaurant_due: restaurantDue.toFixed(2),
+                final_payable_amount: grandPayable > 0 ? grandPayable.toFixed(2) : '0.00',
+                tx_invalid_count: totalTxInvalid
+            });
         } catch (err) {
             setCheckoutError('Failed to calculate checkout details.');
         }
@@ -347,8 +399,9 @@ setCheckoutData({
 const roomGstAmount = aggregateRoomFareTotal * ROOM_GST_RATE;
 const roomFareWithGst = aggregateRoomFareTotal + roomGstAmount;
 const subtotal = roomFareWithGst + serviceCharges;
-const finalPayable = subtotal - totalPaidSoFar;
-const extraPaidAmount = totalPaidSoFar > subtotal ? totalPaidSoFar - subtotal : 0;
+const restaurantDue = Math.max(restaurant.invoice - restaurant.paid, 0);
+const finalPayable = subtotal + restaurantDue - totalPaidSoFar;
+const extraPaidAmount = Math.max(totalPaidSoFar - subtotal - restaurantDue, 0);
 
     return (
         <div className="view-booking-wrapper" style={{ 
@@ -545,7 +598,30 @@ const extraPaidAmount = totalPaidSoFar > subtotal ? totalPaidSoFar - subtotal : 
 <p style={{ margin: '4px 0', fontSize: '13px' }}><b>Total Combined Room Fare:</b> ₹{aggregateRoomFareTotal.toFixed(2)}</p>
 <p style={{ margin: '4px 0', fontSize: '13px' }}><b>GST (5%) on Room Fare:</b> ₹{roomGstAmount.toFixed(2)}</p>
                     <p style={{ margin: '4px 0', fontSize: '13px' }}><b>Total Service Charges:</b> ₹{serviceCharges.toFixed(2)}</p>
+					
                     <p style={{ margin: '4px 0', fontSize: '13px', color: '#16a34a' }}><b>Total Paid So Far:</b> ₹{totalPaidSoFar.toFixed(2)}</p>
+					                    {restaurant.list.length > 0 && (
+                        <div style={{ border: '1px solid #e2e8f0', borderRadius: '8px', padding: '10px', margin: '8px 0', fontSize: '13px', background: '#fff' }}>
+                            <div style={{ fontWeight: 600, marginBottom: '4px', color: '#1e293b' }}>Restaurant Charges</div>
+                            {restaurant.list.map((inv, idx) => (
+                                <div key={inv.id ?? idx} style={{ margin: '3px 0' }}>
+                                    <p style={{ margin: '2px 0' }}><b>Invoice Date:</b> {formatDateTime(inv.invoice_datetime || inv.created_date_time)}</p>
+                                    <p style={{ margin: '2px 0' }}><b>Invoice Amount:</b> ₹{Number(inv.invoice_value ?? inv.paid_amount ?? 0).toFixed(2)}</p>
+                                </div>
+                            ))}
+                            <p style={{ margin: '3px 0' }}><b>Invoice Value:</b> ₹{restaurant.invoice.toFixed(2)}</p>
+                            {restaurant.cash > 0 && (
+                                <p style={{ margin: '3px 0' }}><b>Cash:</b> ₹{restaurant.cash.toFixed(2)}</p>
+                            )}
+                            {restaurant.online > 0 && (
+                                <p style={{ margin: '3px 0' }}><b>Online:</b> ₹{restaurant.online.toFixed(2)}</p>
+                            )}
+                            <p style={{ margin: '3px 0' }}><b>Paid Amount:</b> ₹{restaurant.paid.toFixed(2)}</p>
+                            {restaurantDue > 0 && (
+                                <p style={{ margin: '3px 0', color: '#dc2626' }}><b>Balance:</b> ₹{restaurantDue.toFixed(2)}</p>
+                            )}
+                        </div>
+                    )}
                     {extraPaidAmount > 0 && (
                         <p style={{ margin: '4px 0', fontSize: '13px', color: '#d97706', fontWeight: 'bold' }}>
                             <b>Extra Amount Paid :</b> ₹{extraPaidAmount.toFixed(2)}
@@ -617,6 +693,40 @@ const extraPaidAmount = totalPaidSoFar > subtotal ? totalPaidSoFar - subtotal : 
                         </tbody>
                     </table>
                 </div>
+				                <div style={{ background: '#f8fafc', padding: '15px', borderRadius: '8px', marginBottom: '20px', border: '1px solid #e2e8f0' }}>
+                    <h4 style={{ margin: '0 0 10px 0', color: '#1e293b' }}>Restaurant Charges History</h4>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
+                        <thead>
+                            <tr style={{ borderBottom: '1px solid #cbd5e1', textAlign: 'left', color: '#475569' }}>
+                                <th style={{ padding: '6px' }}>Payment Mode</th>
+                                <th style={{ padding: '6px' }}>Date</th>
+                                <th style={{ padding: '6px', textAlign: 'right' }}>Amount (₹)</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {restaurant.list.length > 0 ? (
+                                restaurant.list.flatMap(inv => [
+                                    { mode: 'Cash', amount: inv.cash },
+                                    { mode: 'Online', amount: inv.online },
+                                    
+                                ]
+                                    .filter(row => row.amount > 0)
+                                    .map(row => (
+                                        <tr key={`${inv.id}-${row.mode}`} style={{ borderBottom: '1px solid #e2e8f0', color: row.mode === 'Balance (Due)' ? '#dc2626' : 'inherit' }}>
+                                            <td style={{ padding: '8px' }}>{row.mode}</td>
+                                            <td style={{ padding: '8px' }}>{formatDateTime(inv.invoice_datetime)}</td>
+                                            <td style={{ padding: '8px', textAlign: 'right', fontWeight: 'bold' }}>₹{row.amount.toFixed(2)}</td>
+                                        </tr>
+                                    ))
+                                )
+                            ) : (
+                                <tr>
+                                    <td colSpan="3" style={{ padding: '12px', textAlign: 'center', color: '#64748b' }}>No restaurant charges recorded yet.</td>
+                                </tr>
+                            )}
+                        </tbody>
+                    </table>
+                </div>
             </div>
 
             {/* Modal for Adding Payment */}
@@ -682,6 +792,36 @@ const extraPaidAmount = totalPaidSoFar > subtotal ? totalPaidSoFar - subtotal : 
                                         <p style={{ margin: '6px 0', fontSize: '13px' }}>Total Service Charges: ₹{checkoutData.total_service_charges}</p>
                                         <p style={{ margin: '6px 0', fontSize: '13px' }}><b>Subtotal: ₹{checkoutData.subtotal}</b></p>
                                         <p style={{ margin: '6px 0', fontSize: '13px', color: '#16a34a' }}>Total Paid So Far: ₹{checkoutData.advance_paid_deduction}</p>
+                                        <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '10px', margin: '10px 0', fontSize: '13px' }}>
+                                            <div style={{ fontWeight: 600, marginBottom: '4px', color: '#1e293b' }}>
+                                               Restaurant Charges
+                                            </div>
+											{/* ADD - start */}
+                                                                                        {txInvoices.map(inv => (
+                                                <p key={inv.id} style={{ margin: '3px 0' }}>
+                                                    <b>Invoice Date:</b> {formatDateTime(inv.invoice_datetime)}
+                                                </p>
+                                            ))}
+                                            <p style={{ margin: '3px 0' }}><b>Invoice Value:</b> ₹{Number(txInvoiceTotal || 0).toFixed(2)}</p>
+                                            {Number(txCashTotal) > 0 && (
+                                                <p style={{ margin: '3px 0' }}><b>Cash:</b> ₹{Number(txCashTotal).toFixed(2)}</p>
+                                            )}
+                                            {Number(txOnlineTotal) > 0 && (
+                                                <p style={{ margin: '3px 0' }}><b>Online:</b> ₹{Number(txOnlineTotal).toFixed(2)}</p>
+                                            )}
+                                           
+                                            <p style={{ margin: '3px 0' }}><b>Paid Amount:</b> ₹{Number(txPaidTotal || 0).toFixed(2)}</p>
+											{Number(checkoutData.restaurant_due) > 0 && (
+    <p style={{ margin: '3px 0', color: '#dc2626' }}>
+        <b>Balance:</b> ₹{checkoutData.restaurant_due}
+    </p>
+)}
+                                            {(checkoutData.tx_invalid_count > 0 || !Number.isFinite(Number(txCashTotal)) || !Number.isFinite(Number(txOnlineTotal)) || Number(txCashTotal) < 0 || Number(txOnlineTotal) < 0) && (
+                                                <p style={{ margin: '6px 0 0 0', color: '#dc2626', fontWeight: 600 }}>
+                                                    Invalid value amount found in transactions_list (Cash: {String(txCashTotal)}, Online: {String(txOnlineTotal)})
+                                                </p>
+                                            )}
+                                        </div>
                                         <hr style={{ borderColor: '#cbd5e1', margin: '12px 0' }}/>
                                         <p style={{ margin: '6px 0', fontSize: '15px' }}><b>Final Payable Amount: ₹{checkoutData.final_payable_amount}</b></p>
 

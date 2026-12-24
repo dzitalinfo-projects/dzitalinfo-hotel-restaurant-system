@@ -23,7 +23,8 @@ export default function Sidebar() {
         { path: '/services', label: 'Service Usages', icon: '🛎️' },
         { path: '/booking-history', label: 'Booking History', icon: '📜' },
         { path: '/payment-history', label: 'Payment History', icon: '💳' },
-        { path: '/company-details', label: 'Company Details', icon: '🏢' } // <-- Added here
+        { path: '/company-details', label: 'Company Details', icon: '🏢' }, 
+		{ path: '/online-orders', label: 'Online Orders', icon: '🛒' }
     ];
 
     return (

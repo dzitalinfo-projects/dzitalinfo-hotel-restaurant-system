@@ -1,11 +1,27 @@
 import React, { useState, useEffect } from 'react';
 import { callApi } from '../services/api';
 import { useNavigate, useLocation } from 'react-router-dom';
+import { jsPDF } from 'jspdf';
+import { FaWhatsapp } from 'react-icons/fa';
+const getActiveClientCode = () => {
+    try {
+                const isGuest = window.location.pathname.includes('/guest-');
+        const saved = isGuest
+            ? localStorage.getItem('hotel_guest')
+            : localStorage.getItem('hotel_user');
+        const parsed = saved ? JSON.parse(saved) : null;
+        if (parsed?.client_code) return parsed.client_code.trim();
+    } catch (err) {
+        console.error("Error reading client_code:", err);
+    }
+    return 'mpdggnaz_dzitalinfo-hotel-rooms-bookings';
+};
 
 export default function Bookings() {
     const navigate = useNavigate();
     const location = useLocation();
-
+    const isGuestMode = location.pathname.includes('/guest-bookings');
+	
     // Customer state
     const [fullName, setFullName] = useState('');
     const [phone, setPhone] = useState('');
@@ -48,10 +64,21 @@ export default function Bookings() {
     const [step, setStep] = useState(1);
     const [createdBooking, setCreatedBooking] = useState(null);
     const [isModalOpen, setIsModalOpen] = useState(false);
+	const [guestOrderPopup, setGuestOrderPopup] = useState(null);
+	    const [guestDone, setGuestDone] = useState(false);
 
     // Edit Mode States
     const [isEditMode, setIsEditMode] = useState(false);
     const [editingBookingId, setEditingBookingId] = useState(null);
+	
+	useEffect(() => {
+    if (!isGuestMode) return;
+    try {
+        const g = JSON.parse(localStorage.getItem('hotel_guest') || '{}');
+        if (g.mobile) setPhone(g.mobile);
+    } catch (err) {}
+    setAdvancePaymentMode('none');
+}, [isGuestMode]);
 
     useEffect(() => {
         if (location.state) {
@@ -110,7 +137,7 @@ export default function Bookings() {
 
     const fetchRoomsAvailability = async () => {
         setIsLoadingRooms(true);
-        const res = await callApi('get_calendar_availability');
+        const res = await callApi('get_calendar_availability', { client_code: getActiveClientCode() });
         if (res && res.rooms) {
             setRooms(res.rooms);
             if (res.bookings) {
@@ -199,7 +226,8 @@ export default function Bookings() {
             company_address: companyAddress,
             gst_number: gstNumber,
             id_proof_type: idProofType,
-            id_proof_number: idProofNumber
+            id_proof_number: idProofNumber,
+			client_code: getActiveClientCode()
         };
 
         const res = await callApi('create_customer', payload);
@@ -221,18 +249,7 @@ export default function Bookings() {
         const bookingId = bookingIdsString;
 
         // Dynamically fetch active client code from localStorage (hotel_user session)
-        let activeClientCode = 'mpdggnaz_dzitalinfo-hotel-rooms-bookings'; // fallback default
-        try {
-            const savedUser = localStorage.getItem('hotel_user');
-            if (savedUser) {
-                const parsed = JSON.parse(savedUser);
-                if (parsed.client_code) {
-                    activeClientCode = parsed.client_code;
-                }
-            }
-        } catch (err) {
-            console.error("Error reading client_code from localStorage:", err);
-        }
+        const activeClientCode = getActiveClientCode();
 
         // Customer view link
         const currentUrl = `${window.location.origin}/${activeClientCode}/viewbooking/${bookingId}?view=customer`;
@@ -272,6 +289,56 @@ export default function Bookings() {
                 setError('Check-out date must be after Check-in date.');
                 return;
             }
+        }
+		        // Guest mode => direct booking kaadu, online order ga save
+        if (isGuestMode) {
+            let guest = {};
+            try { guest = JSON.parse(localStorage.getItem('hotel_guest') || '{}'); } catch {}
+            if (!guest.mobile) {
+                setError('Session expired. Please scan the QR code and verify again.');
+                return;
+            }
+
+            let placed = 0;
+            let total = 0;
+            const failed = [];
+			const placedRooms = [];
+
+            for (const rId of selectedRoomIds) {
+                const roomObj = rooms.find(r => String(r.room_id) === String(rId));
+                const res = await callApi('place_online_order', {
+                    client_code: getActiveClientCode(),
+                    mobile: guest.mobile,
+                    customer_id: customerId,
+                    guest_name: fullName,
+                    room_id: parseInt(rId),
+                    check_in: checkInDate.slice(0, 10),
+                    check_out: checkOutDate.slice(0, 10)
+                });
+                if (res?.success) {
+                    placed++;
+			        placedRooms.push(roomObj ? `#${roomObj.room_number} (${roomObj.room_type})` : `#${rId}`);
+                    total += Number(res.amount || 0);
+                } else {
+                    failed.push(`Room #${roomObj?.room_number || rId}: ${res?.error || 'Failed'}`);
+                }
+            }
+
+                        if (placed > 0) {
+                setGuestOrderPopup({
+                    count: placed,
+                    total,
+                    name: fullName,
+                    checkIn: checkInDate.slice(0, 10),
+                    checkOut: checkOutDate.slice(0, 10),
+                    rooms: placedRooms
+                });
+                setSuccess('');
+                setSelectedRoomIds([]);
+                fetchRoomsAvailability();
+            }
+            if (failed.length > 0) setError(failed.join(' | '));
+            return;
         }
 
         const formatDateTime = (dtStr) => {
@@ -319,7 +386,8 @@ export default function Bookings() {
                 advance_amount: totalAdvance,
                 advance_payment_mode: paymentMode,
                 cash_amount: cAmount,
-                online_amount: oAmount
+                online_amount: oAmount,
+				client_code: getActiveClientCode()
             };
 
             const res = await callApi('update_booking', payload); 
@@ -369,7 +437,8 @@ for (let i = 0; i < selectedRoomIds.length; i++) {
         advance_amount: advancePerRoom,
         advance_payment_mode: paymentMode,
         cash_amount: cashPerRoom,
-        online_amount: onlineAmount
+        online_amount: onlinePerRoom,
+		client_code: getActiveClientCode()
     };
 
     const res = await callApi('create_booking', payload);
@@ -408,6 +477,64 @@ for (let i = 0; i < selectedRoomIds.length; i++) {
             setError('Failed to create bookings for the selected rooms.');
         }
     };
+	    const downloadOrderPdf = () => {
+        if (!guestOrderPopup) return;
+        const p = guestOrderPopup;
+        const doc = new jsPDF();
+
+        doc.setFontSize(18);
+        doc.text('Booking Request', 20, 22);
+        doc.setFontSize(11);
+        doc.setTextColor(180, 83, 9);
+        doc.text('Status: Pending Approval', 20, 30);
+        doc.setTextColor(0, 0, 0);
+
+        const lines = [
+            ['Name', p.name],
+            ['Mobile', phone],
+            ['Room(s)', p.rooms.join(', ')],
+            ['Check-in', p.checkIn],
+            ['Check-out', p.checkOut],
+            ['Total', `Rs. ${p.total.toFixed(2)}`],
+            ['Requested On', new Date().toLocaleString('en-IN')]
+        ];
+        let y = 45;
+        lines.forEach(([label, value]) => {
+            doc.setFont(undefined, 'bold');
+            doc.text(`${label}:`, 20, y);
+            doc.setFont(undefined, 'normal');
+            doc.text(String(value || '-'), 60, y);
+            y += 9;
+        });
+
+        doc.setFontSize(10);
+        doc.setTextColor(100, 116, 139);
+        doc.text('Your booking is waiting for hotel admin approval.', 20, y + 8);
+
+        doc.save(`booking-request-${p.checkIn}.pdf`);
+    };
+
+    const shareOrderWhatsapp = () => {
+        if (!guestOrderPopup) return;
+        const p = guestOrderPopup;
+        const msg =
+            `Booking Request ⏳ (Pending Approval)\n\n` +
+            `Name: ${p.name}\n` +
+            `Mobile: ${phone}\n` +
+            `Room(s): ${p.rooms.join(', ')}\n` +
+            `Check-in: ${p.checkIn}\n` +
+            `Check-out: ${p.checkOut}\n` +
+            `Total: ₹${p.total.toFixed(2)}`;
+        window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
+    };
+
+        const closeGuestPage = () => {
+        setGuestOrderPopup(null);
+        localStorage.removeItem('hotel_guest'); // guest session clear
+        window.close();
+        
+        setTimeout(() => setGuestDone(true), 200);
+    };
 
     const handleCopyDetails = () => {
         if (!createdBooking) return;
@@ -424,7 +551,22 @@ for (let i = 0; i < selectedRoomIds.length; i++) {
     const getSelectedCountForType = (type) => {
         return rooms.filter(r => r.room_type === type && selectedRoomIds.includes(String(r.room_id))).length;
     };
-
+    if (guestDone) {
+        return (
+            <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100vh', padding: '16px', boxSizing: 'border-box', background: 'var(--bg-color)' }}>
+                <div style={{ background: '#fff', color: '#000', padding: '32px 26px', borderRadius: '12px', width: '100%', maxWidth: '400px', textAlign: 'center', boxShadow: '0 4px 12px rgba(0,0,0,0.08)' }}>
+                    <div style={{ fontSize: '52px', marginBottom: '10px' }}>🙏</div>
+                    <h2 style={{ margin: '0 0 8px', color: '#1e293b' }}>Thank You!</h2>
+                    <p style={{ margin: '0 0 6px', fontSize: '14px', color: '#475569' }}>
+                        Your booking request has been sent to the hotel.
+                    </p>
+                    <p style={{ margin: 0, fontSize: '14px', color: '#475569' }}>
+                        You will be contacted once it is confirmed. You can now close this tab.
+                    </p>
+                </div>
+            </div>
+        );
+    }
     return (
         <div className="bookings-container" style={{ padding: '10px 20px', width: '100%', boxSizing: 'border-box' }}>
             <div style={{ marginBottom: '20px' }}>
@@ -693,6 +835,8 @@ for (let i = 0; i < selectedRoomIds.length; i++) {
                             </div>
                         )}
                     </div>
+					{!isGuestMode && (
+<>
 
                     {/* WhatsApp Share Link Dropdown */}
                     <div className="form-group" style={{ marginBottom: '15px' }}>
@@ -744,14 +888,67 @@ for (let i = 0; i < selectedRoomIds.length; i++) {
                             </div>
                         ) : null}
                     </div>
+					</>
+)}
 
                     <div style={{ display: 'flex', gap: '10px' }}>
                         <button type="button" onClick={() => setStep(1)} style={{ width: '50%', padding: '11px', backgroundColor: 'transparent', border: '1px solid var(--border-color)', color: 'var(--text-color)', borderRadius: '6px', cursor: 'pointer', fontWeight: '500' }}>&larr; Back</button>
                         <button type="submit" style={{ width: '50%', padding: '11px', backgroundColor: 'var(--primary-color)', color: 'white', border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: '500' }}>
-                            {isEditMode ? 'Update Booking' : 'Confirm Booking'}
+                             {isEditMode ? 'Update Booking' : (isGuestMode ? 'Place Order' : 'Confirm Booking')}
                         </button>
                     </div>
                 </form>
+            )}
+			            {/* Guest Order Pending Popup */}
+            {guestOrderPopup && (
+                <div style={{
+                    position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.6)',
+                    display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000, padding: '16px'
+                }}>
+                    <div style={{ background: '#fff', color: '#000', padding: '28px', borderRadius: '12px', width: '100%', maxWidth: '420px', boxShadow: '0 10px 25px rgba(0,0,0,0.3)', textAlign: 'center' }}>
+                        <div style={{ fontSize: '48px', marginBottom: '8px' }}>⏳</div>
+                        <h3 style={{ margin: '0 0 8px', color: '#b45309' }}>Booking Pending</h3>
+                        <p style={{ margin: '0 0 18px', fontSize: '14px', color: '#475569' }}>
+                            Your booking request has been received and is waiting for admin approval. Please wait — the hotel will confirm shortly.
+                        </p>
+
+                        <div style={{ textAlign: 'left', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '12px 14px', fontSize: '13px' }}>
+                            <p style={{ margin: '4px 0' }}><b>Name:</b> {guestOrderPopup.name}</p>
+                            <p style={{ margin: '4px 0' }}><b>Room(s):</b> {guestOrderPopup.rooms.join(', ')}</p>
+                            <p style={{ margin: '4px 0' }}><b>Check-in:</b> {guestOrderPopup.checkIn}</p>
+                            <p style={{ margin: '4px 0' }}><b>Check-out:</b> {guestOrderPopup.checkOut}</p>
+                            <p style={{ margin: '4px 0' }}><b>Total:</b> ₹{guestOrderPopup.total.toFixed(2)}</p>
+                            <p style={{ margin: '4px 0' }}>
+                                <b>Status:</b>{' '}
+                                <span style={{ background: '#f59e0b', color: '#fff', padding: '2px 10px', borderRadius: '12px', fontSize: '12px' }}>Pending Approval</span>
+                            </p>
+                        </div>
+
+                                                <div style={{ display: 'flex', gap: '10px', marginTop: '20px' }}>
+                            <button
+                                type="button"
+                                onClick={downloadOrderPdf}
+                                style={{ flex: 1, padding: '10px', background: '#0f172a', color: '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: '600', fontSize: '13px' }}
+                            >
+                                ⬇️ Download
+                            </button>
+                            <button
+                                type="button"
+                                onClick={shareOrderWhatsapp}
+                                style={{ flex: 1, padding: '10px', background: '#25D366', color: '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: '600', fontSize: '13px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
+                            >
+                                <FaWhatsapp size={16} /> Share
+                            </button>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={closeGuestPage}
+                            style={{ width: '100%', marginTop: '10px', padding: '11px', background: '#3b82f6', color: '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: '600', fontSize: '14px' }}
+                        >
+                            OK, Close this Page
+                        </button>
+                    </div>
+                </div>
             )}
 
             {/* Success Modal */}
@@ -780,23 +977,12 @@ for (let i = 0; i < selectedRoomIds.length; i++) {
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '15px' }}>
                             <button 
     onClick={() => {
-        let activeClientCode = 'mpdggnaz_dzitalinfo-hotel-rooms-bookings';
-        try {
-            const savedUser = localStorage.getItem('hotel_user');
-            if (savedUser) {
-                const parsed = JSON.parse(savedUser);
-                if (parsed.client_code) {
-                    activeClientCode = parsed.client_code;
-                }
-            }
-        } catch (err) {}
-
-        if (!activeClientCode.startsWith('mpdggnaz_')) {
-            activeClientCode = `mpdggnaz_${activeClientCode}`;
-        }
-
-        navigate(`/${activeClientCode}/viewbooking/${createdBooking.combined_booking_ids}`);
-    }} 
+    let activeClientCode = getActiveClientCode();
+    if (!activeClientCode.startsWith('mpdggnaz_')) {
+        activeClientCode = `mpdggnaz_${activeClientCode}`;
+    }
+    navigate(`/${activeClientCode}/viewbooking/${createdBooking.combined_booking_ids}${isGuestMode ? '?view=customer' : ''}`);
+}}
     style={{ padding: '9px', backgroundColor: '#8b5cf6', color: 'white', border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: '500', fontSize: '13px' }}
 >
     🔗 Open Combined Standalone View Link

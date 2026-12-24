@@ -136,32 +136,54 @@ export default function CompanyDetails() {
         }
     };
 
+    const handleToggleQr = async (comp) => {
+        const targetId = comp.company_id ?? comp.id;
+        const currentVal = Number(comp.show_booking_qr ?? 0);
+        const newVal = currentVal === 1 ? 0 : 1;
+
+        try {
+            const result = await callApi('toggle_booking_qr', {
+                company_id: targetId,
+                show_booking_qr: newVal
+            });
+            if (result && result.success) {
+                setMessage({
+                    text: `Online Booking QR turned ${newVal === 1 ? 'ON' : 'OFF'}!`,
+                    type: 'success'
+                });
+                await fetchCompanies();
+            } else {
+                setMessage({ text: result?.error || 'Failed to update QR status.', type: 'error' });
+            }
+        } catch (error) {
+            console.error('Error toggling QR:', error);
+            setMessage({ text: 'Error updating QR setting.', type: 'error' });
+        }
+    };
+
     const handleSubmit = async (e) => {
         e.preventDefault();
+        if (!editingId) return;
         setMessage({ text: '', type: '' });
 
         try {
-            const isUpdate = Boolean(editingId);
-            const actionName = isUpdate ? 'update_company_details' : 'save_company_details';
-            const payload = isUpdate ? { ...formData, company_id: editingId } : formData;
-            const result = await callApi(actionName, payload);
+            const payload = { ...formData, company_id: editingId };
+            const result = await callApi('update_company_details', payload);
 
-            // REPLACE FROM HERE: success condition & fetchCompanies
             if (result && (result.success || result.status === 'success' || result.id || result.message)) {
                 setMessage({
-                    text: isUpdate ? 'Company details updated successfully!' : 'Company details added as a new row successfully!',
+                    text: 'Company details updated successfully!',
                     type: 'success'
                 });
                 setEditingId(null);
                 setFormData(emptyForm);
                 await fetchCompanies();
             } else {
-                setMessage({ text: result?.error || 'Failed to save company details.', type: 'error' });
+                setMessage({ text: result?.error || 'Failed to update company details.', type: 'error' });
             }
-            // REPLACE TO HERE
         } catch (error) {
-            console.error('Error saving company details:', error);
-            setMessage({ text: 'An error occurred while saving.', type: 'error' });
+            console.error('Error updating company details:', error);
+            setMessage({ text: 'An error occurred while updating.', type: 'error' });
         }
     };
 
@@ -184,22 +206,23 @@ export default function CompanyDetails() {
                 </div>
             )}
 
-            {/* Add New Company Form */}
-            <form onSubmit={handleSubmit} style={{
-                background: '#fff',
-                padding: '24px',
-                borderRadius: '12px',
-                boxShadow: '0 1px 3px rgba(0,0,0,0.1)',
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
-                gap: '20px',
-                marginBottom: '40px'
-            }}>
-                <div style={{ gridColumn: '1 / -1' }}>
-                    <h3 style={{ fontSize: '16px', color: '#334155', borderBottom: '1px solid #e2e8f0', paddingBottom: '8px', marginBottom: '15px' }}>
-                        {editingId ? `Edit Company Details (#${editingId})` : 'Add New Company Details Entry'}
-                    </h3>
-                </div>
+            {/* Edit Company Form (Only visible when editing a row) */}
+            {editingId && (
+                <form onSubmit={handleSubmit} style={{
+                    background: '#fff',
+                    padding: '24px',
+                    borderRadius: '12px',
+                    boxShadow: '0 1px 3px rgba(0,0,0,0.1)',
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+                    gap: '20px',
+                    marginBottom: '40px'
+                }}>
+                    <div style={{ gridColumn: '1 / -1' }}>
+                        <h3 style={{ fontSize: '16px', color: '#334155', borderBottom: '1px solid #e2e8f0', paddingBottom: '8px', marginBottom: '15px' }}>
+                            {`Edit Company Details (#${editingId})`}
+                        </h3>
+                    </div>
 
                 <div>
                     <label style={labelStyle}>Company Name</label>
@@ -297,19 +320,20 @@ export default function CompanyDetails() {
                         </button>
                     )}
                     <button type="submit" style={{
-                        backgroundColor: '#2563eb',
-                        color: '#fff',
-                        border: 'none',
-                        padding: '10px 24px',
-                        fontSize: '14px',
-                        fontWeight: '600',
-                        borderRadius: '6px',
-                        cursor: 'pointer'
-                    }}>
-                        {editingId ? 'Update Row' : 'Add New Row'}
-                    </button>
-                </div>
-            </form>
+                            backgroundColor: '#2563eb',
+                            color: '#fff',
+                            border: 'none',
+                            padding: '10px 24px',
+                            fontSize: '14px',
+                            fontWeight: '600',
+                            borderRadius: '6px',
+                            cursor: 'pointer'
+                        }}>
+                            Update Row
+                        </button>
+                    </div>
+                </form>
+            )}
 
             {/* Display Existing Company Rows in a Table with Horizontal Scroll */}
             <h3 style={{ marginBottom: '15px', color: '#1e293b' }}>Saved Company Records </h3>
@@ -337,6 +361,7 @@ export default function CompanyDetails() {
                             <th style={{ padding: '12px' }}>Landline</th>
                             <th style={{ padding: '12px' }}>GST Number</th>
                             <th style={{ padding: '12px' }}>Status</th>
+							<th style={{ padding: '12px' }}>Online Booking QR</th>
                             <th style={{ padding: '12px' }}>Actions</th>
                         </tr>
                     </thead>
@@ -366,6 +391,43 @@ export default function CompanyDetails() {
                                         <td style={{ padding: '12px' }}>{comp.landline || '-'}</td>
                                         <td style={{ padding: '12px' }}>{comp.gst_number || '-'}</td>
                                         <td style={{ padding: '12px' }}>{comp.status || 'active'}</td>
+                                        <td style={{ padding: '12px' }}>
+                                            {Number(comp.show_booking_qr ?? 0) === 1 ? (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleToggleQr(comp)}
+                                                    style={{
+                                                        backgroundColor: '#16a34a',
+                                                        color: '#fff',
+                                                        border: 'none',
+                                                        padding: '5px 12px',
+                                                        borderRadius: '4px',
+                                                        fontSize: '12px',
+                                                        cursor: 'pointer',
+                                                        fontWeight: '600'
+                                                    }}
+                                                >
+                                                    ON
+                                                </button>
+                                            ) : (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleToggleQr(comp)}
+                                                    style={{
+                                                        backgroundColor: '#64748b',
+                                                        color: '#fff',
+                                                        border: 'none',
+                                                        padding: '5px 12px',
+                                                        borderRadius: '4px',
+                                                        fontSize: '12px',
+                                                        cursor: 'pointer',
+                                                        fontWeight: '600'
+                                                    }}
+                                                >
+                                                    OFF
+                                                </button>
+                                            )}
+                                        </td>
                                         <td style={{ padding: '12px' }}>
                                             <div style={{ display: 'flex', gap: '6px' }}>
                                                 <button

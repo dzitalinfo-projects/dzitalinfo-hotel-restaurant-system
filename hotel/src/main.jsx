@@ -4,9 +4,12 @@ import { BrowserRouter } from 'react-router-dom';
 import App from './App.jsx';
 import './index.css';
 
+// Strip trailing slash for React Router basename
+const basename = import.meta.env.BASE_URL.replace(/\/$/, '') || '/';
+
 ReactDOM.createRoot(document.getElementById('root')).render(
     <React.StrictMode>
-        <BrowserRouter basename="/dzitalinfo-hotel-rooms-bookings">
+        <BrowserRouter basename={basename}>
             <App />
         </BrowserRouter>
     </React.StrictMode>

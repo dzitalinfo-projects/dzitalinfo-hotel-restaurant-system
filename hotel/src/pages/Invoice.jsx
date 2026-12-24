@@ -82,7 +82,7 @@ export default function Invoice() {
             {/* Search Box - Hidden during print if no passed ID */}
             {!passedBookingId && (
                 <div className="no-print" style={{ marginBottom: '20px', background: 'var(--card-bg)', padding: '20px', borderRadius: '12px', border: '1px solid var(--border-color)', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.05)' }}>
-                    <h3 style={{ margin: '0 0 10px 0', fontSize: '16px', color: 'var(--text-color)' }}>Generate Tax Invoice</h3>
+                    <h3 style={{ margin: '0 0 10px 0', fontSize: '16px', color: 'var(--text-color)' }}>Generate Tax Invoice </h3>
                     <form onSubmit={handleFetchInvoice} style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
                         <input 
                             type="number" 
@@ -130,7 +130,7 @@ export default function Invoice() {
                             <div>
                                 <h1 style={{ margin: '0 0 5px 0', fontSize: '22px', color: '#0f172a' }}>{invoiceData.company?.company_name || 'Hotel Management System'}</h1>
                                 <p style={{ margin: '0', fontSize: '13px', color: '#64748b' }}>{invoiceData.company?.address || 'Hotel Address'}</p>
-                                <p style={{ margin: '3px 0 0 0', fontSize: '13px', color: '#64748b' }}>Phone: {invoiceData.company?.phone || 'N/A'} | Email: {invoiceData.company?.email || 'N/A'}</p>
+                                <p style={{ margin: '3px 0 0 0', fontSize: '13px', color: '#64748b' }}>Phone: {invoiceData.company?.phone || 'N/A'} | Email is: {invoiceData.company?.email || 'N/A'}</p>
                             </div>
                             <div style={{ textAlign: 'right' }}>
                                 <h2 style={{ margin: '0 0 5px 0', fontSize: '18px', color: '#2563eb', letterSpacing: '0.5px' }}>TAX INVOICE</h2>

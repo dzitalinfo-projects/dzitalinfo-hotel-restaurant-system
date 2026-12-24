@@ -4,6 +4,7 @@ import { callApi } from '../services/api';
 
 export default function RoomCalendar() {
     const navigate = useNavigate();
+	const isGuestView = window.location.pathname.includes('/guest-calendar');
     const [rooms, setRooms] = useState([]);
     const [bookings, setBookings] = useState([]);
     const [loading, setLoading] = useState(true);
@@ -19,6 +20,12 @@ export default function RoomCalendar() {
     // Modal state for viewing reservation details when clicking a reserved cell
     const [selectedBookingDetails, setSelectedBookingDetails] = useState(null);
     const [isModalOpen, setIsModalOpen] = useState(false);
+	    // Guest online order popup
+    const [orderForm, setOrderForm] = useState(null);
+    const [placing, setPlacing] = useState(false);
+    const [orderError, setOrderError] = useState('');
+    const [orderSuccess, setOrderSuccess] = useState('');
+	const [company, setCompany] = useState(null);
 
     useEffect(() => {
         fetchCalendarData();
@@ -28,19 +35,17 @@ export default function RoomCalendar() {
         setLoading(true);
         setError('');
 
-        // లోకల్ స్టోరేజ్ నుండి క్లయింట్ కోడ్ (డేటాబేస్ పేరు) డైనమిక్‌గా తీసుకోవడం
-        let activeClientCode = 'mpdggnaz_dzitalinfo-hotel-rooms-bookings'; // ఫాల్‌బ్యాక్ డీఫాల్ట్
+        
+        let activeClientCode = 'mpdggnaz_dzitalinfo-hotel-rooms-bookings'; 
         try {
-            const savedUser = localStorage.getItem('hotel_user');
-            if (savedUser) {
-                const parsed = JSON.parse(savedUser);
-                if (parsed && parsed.client_code) {
-                    activeClientCode = parsed.client_code.trim();
-                }
-            }
-        } catch (err) {
-            console.error("Error reading client_code from localStorage:", err);
-        }
+    const saved = isGuestView ? localStorage.getItem('hotel_guest') : localStorage.getItem('hotel_user');
+    if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed?.client_code) activeClientCode = parsed.client_code.trim();
+    }
+} catch (err) {
+    console.error("Error reading client_code from localStorage:", err);
+}
 
         console.log("--- TESTING CALENDAR AVAILABILITY API REQUEST ---");
         console.log("Action: get_calendar_availability");
@@ -55,6 +60,10 @@ export default function RoomCalendar() {
             setBookings(res.bookings || []);
         } else {
             setError(res?.error || 'Failed to fetch calendar data.');
+        }
+		        if (isGuestView) {
+            const compRes = await callApi('get_company_details', { client_code: activeClientCode });
+            if (compRes?.company) setCompany(compRes.company);
         }
         setLoading(false);
     };
@@ -109,10 +118,11 @@ export default function RoomCalendar() {
                 checkIn: activeBooking.check_in_date,
                 checkOut: activeBooking.check_out_date,
                 roomId,
-                date: formattedDate
+                                date: formattedDate,
+                source: activeBooking.source || 'offline'
             };
         }
-        return { 
+        return {
             status: 'available', 
             guest: null, 
             roomId,
@@ -121,23 +131,92 @@ export default function RoomCalendar() {
     };
     
     // Cell Click Handler
-    const handleCellClick = (info) => {
+        const handleCellClick = (info) => {
         const status = (info.status || '').toLowerCase();
-        if (status === 'available' || !info.status) {
-            navigate('/bookings', { 
-                state: { 
-                    roomId: info.roomId, 
-                    checkInDate: info.date 
-                } 
+        const isAvailable = status === 'available' || !info.status;
+
+                if (isGuestView) {
+            if (!isAvailable) return;
+            navigate('/guest-bookings', {
+                state: { roomId: info.roomId, checkInDate: info.date }
             });
+            return;
+        }
+
+                if (isAvailable) {
+            navigate('/bookings', { state: { roomId: info.roomId, checkInDate: info.date } });
+        } else if (info.source === 'online_pending') {
+            navigate('/online-orders');
         } else {
             setSelectedBookingDetails(info);
             setIsModalOpen(true);
         }
     };
 
+    const orderNights = orderForm
+        ? Math.round((new Date(orderForm.checkOut) - new Date(orderForm.checkIn)) / 86400000)
+        : 0;
+
+    const placeOrder = async (e) => {
+        e.preventDefault();
+        setOrderError('');
+
+        let guest = {};
+        try { guest = JSON.parse(localStorage.getItem('hotel_guest') || '{}'); } catch {}
+
+        if (!guest.mobile || !guest.client_code) {
+            setOrderError('Session expired. Please scan the QR code and verify again.');
+            return;
+        }
+        if (!orderForm.guestName.trim()) {
+            setOrderError('Please enter your name.');
+            return;
+        }
+        if (orderNights <= 0) {
+            setOrderError('Check-out date must be after check-in date.');
+            return;
+        }
+
+        setPlacing(true);
+        const res = await callApi('place_online_order', {
+            client_code: guest.client_code,
+            mobile: guest.mobile,
+            guest_name: orderForm.guestName.trim(),
+            room_id: orderForm.roomId,
+            check_in: orderForm.checkIn,
+            check_out: orderForm.checkOut
+        });
+        setPlacing(false);
+
+        if (res?.success) {
+            setOrderSuccess(`${res.message} Total: ₹${Number(res.amount).toFixed(2)} for ${res.total_nights} night(s).`);
+            fetchCalendarData();
+        } else {
+            setOrderError(res?.error || 'Could not place order. Please try again.');
+        }
+    };
+
     return (
         <div style={{ maxWidth: '100%', boxSizing: 'border-box', padding: '10px 20px' }}>
+		                        {isGuestView && company && (
+                <div style={{
+                    background: '#0f172a', color: '#fff', padding: '18px 22px',
+                    borderRadius: '12px', marginBottom: '16px'
+                }}>
+                    <div style={{ fontSize: '26px', fontWeight: '700', lineHeight: 1.2 }}>
+                        {company.company_name}
+                    </div>
+                    {company.phone && (
+                        <a
+                            href={`tel:${company.phone}`}
+                            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', marginTop: '6px', color: '#fff', textDecoration: 'none', fontSize: '14px', fontWeight: '600' }}
+                        >
+                            📞 Phone: {company.phone}
+                        </a>
+                    )}
+                </div>
+           
+            )}
             <div style={{ 
                 display: 'flex', 
                 justifyContent: 'space-between', 
@@ -225,14 +304,21 @@ export default function RoomCalendar() {
 
             {/* Legend */}
             <div style={{ display: 'flex', gap: '25px', marginBottom: '15px', fontSize: '13px', flexWrap: 'wrap', padding: '0 5px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span style={{ width: '12px', height: '12px', background: '#10b981', borderRadius: '50%', display: 'inline-block', boxShadow: '0 0 0 3px rgba(16, 185, 129, 0.2)' }}></span> 
-                    <span style={{ fontWeight: '500' }}>Available (Click to Book)</span>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <span style={{ width: '12px', height: '12px', background: '#ef4444', borderRadius: '50%', display: 'inline-block' }}></span>
+                    <span style={{ fontWeight: '500' }}>{isGuestView ? 'Booked' : 'Offline Booking'}</span>
                 </div>
+                {!isGuestView && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <span style={{ width: '12px', height: '12px', background: '#3b82f6', borderRadius: '50%', display: 'inline-block' }}></span>
+                        <span style={{ fontWeight: '500' }}>Online Booking</span>
+                    </div>
+                )}
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span style={{ width: '12px', height: '12px', background: '#ef4444', borderRadius: '50%', display: 'inline-block', boxShadow: '0 0 0 3px rgba(239, 68, 68, 0.2)' }}></span> 
-                    <span style={{ fontWeight: '500' }}>Reserved / Occupied (Click for Details)</span>
+                    <span style={{ width: '12px', height: '12px', background: '#f59e0b', borderRadius: '50%', display: 'inline-block' }}></span>
+                    <span style={{ fontWeight: '500' }}>{isGuestView ? 'Requested (awaiting approval)' : 'Pending Online Order'}</span>
                 </div>
+                
             </div>
 
             {loading ? (
@@ -309,10 +395,18 @@ export default function RoomCalendar() {
 
                                             const status = (info.status || '').toLowerCase();
 
+                                                                                        let cellLabel = '✓ Available';
                                             if (status && status !== 'available') {
-                                                bgCol = '#fee2e2'; 
-                                                textCol = '#991b1b';
-                                                borderCol = '#fca5a5';
+                                                if (info.source === 'online_pending') {
+                                                    bgCol = '#fef3c7'; textCol = '#92400e'; borderCol = '#fcd34d';
+                                                    cellLabel = isGuestView ? '🟡 Requested' : `🟡 ${info.guest || 'Pending'}`;
+                                                  } else if (info.source === 'online' && !isGuestView) {
+                                                    bgCol = '#dbeafe'; textCol = '#1e40af'; borderCol = '#93c5fd';
+                                                    cellLabel = isGuestView ? '🔴 Booked' : `🔵 ${info.guest}`;
+                                                } else {
+                                                    bgCol = '#fee2e2'; textCol = '#991b1b'; borderCol = '#fca5a5';
+                                                    cellLabel = isGuestView ? '🔴 Booked' : `🔴 ${info.guest}`;
+                                                }
                                             }
 
                                             return (
@@ -333,10 +427,10 @@ export default function RoomCalendar() {
                                                             border: `1px solid ${borderCol}`,
                                                             boxShadow: '0 1px 2px rgba(0,0,0,0.02)',
                                                             transition: 'transform 0.1s ease'
-                                                        }} 
-                                                        title={status === 'available' || !info.status ? 'Click to book' : `Reserved by ${info.guest}`}
+                                                                                                                }} 
+                                                        title={status === 'available' || !info.status ? 'Click to book' : (isGuestView ? 'Already booked' : `Reserved by ${info.guest}`)}
                                                     >
-                                                        {status === 'available' || !info.status ? '✓ Available' : `🔴 ${info.guest}`}
+                                                            {cellLabel}
                                                     </div>
                                                 </td>
                                             );
@@ -395,6 +489,79 @@ export default function RoomCalendar() {
                             </button>
                         </div>
                     </div>
+                </div>
+            )}
+			            {/* Guest Online Order Popup */}
+            {orderForm && (
+                <div style={{
+                    position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.5)',
+                    display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000, padding: '16px'
+                }}>
+                    <form onSubmit={placeOrder} style={{ background: '#fff', color: '#000', padding: '24px', borderRadius: '12px', width: '100%', maxWidth: '400px', boxShadow: '0 10px 25px rgba(0,0,0,0.2)' }}>
+                        <h3 style={{ marginTop: 0, marginBottom: '6px', color: '#1e293b' }}>Book Room #{orderForm.roomNumber}</h3>
+                        <p style={{ marginTop: 0, fontSize: '13px', color: '#64748b' }}>
+                            {orderForm.roomType} • ₹{orderForm.price} / night
+                        </p>
+
+                        {orderSuccess ? (
+                            <>
+                                <p style={{ background: '#ecfdf5', color: '#065f46', padding: '10px', borderRadius: '6px', fontSize: '13px' }}>{orderSuccess}</p>
+                                <button type="button" onClick={() => setOrderForm(null)} style={{ width: '100%', padding: '10px', background: '#3b82f6', color: '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: '600' }}>
+                                    Done
+                                </button>
+                            </>
+                        ) : (
+                            <>
+                                {orderError && <p style={{ background: '#fee2e2', color: '#991b1b', padding: '8px', borderRadius: '6px', fontSize: '13px' }}>{orderError}</p>}
+
+                                <label style={{ display: 'block', fontSize: '13px', fontWeight: '500', marginBottom: '4px' }}>Your Name</label>
+                                <input
+                                    value={orderForm.guestName}
+                                    onChange={e => setOrderForm({ ...orderForm, guestName: e.target.value })}
+                                    placeholder="Full name"
+                                    style={{ width: '100%', padding: '10px', boxSizing: 'border-box', border: '1px solid #cbd5e1', borderRadius: '6px', marginBottom: '12px' }}
+                                />
+
+                                <div style={{ display: 'flex', gap: '10px', marginBottom: '12px' }}>
+                                    <div style={{ flex: 1 }}>
+                                        <label style={{ display: 'block', fontSize: '13px', fontWeight: '500', marginBottom: '4px' }}>Check-in</label>
+                                        <input
+                                            type="date"
+                                            value={orderForm.checkIn}
+                                            min={new Date().toLocaleDateString('en-CA')}
+                                            onChange={e => setOrderForm({ ...orderForm, checkIn: e.target.value })}
+                                            style={{ width: '100%', padding: '9px', boxSizing: 'border-box', border: '1px solid #cbd5e1', borderRadius: '6px' }}
+                                        />
+                                    </div>
+                                    <div style={{ flex: 1 }}>
+                                        <label style={{ display: 'block', fontSize: '13px', fontWeight: '500', marginBottom: '4px' }}>Check-out</label>
+                                        <input
+                                            type="date"
+                                            value={orderForm.checkOut}
+                                            min={orderForm.checkIn}
+                                            onChange={e => setOrderForm({ ...orderForm, checkOut: e.target.value })}
+                                            style={{ width: '100%', padding: '9px', boxSizing: 'border-box', border: '1px solid #cbd5e1', borderRadius: '6px' }}
+                                        />
+                                    </div>
+                                </div>
+
+                                <p style={{ fontSize: '14px', fontWeight: '600', margin: '4px 0 16px' }}>
+                                    {orderNights > 0
+                                        ? `Total: ₹${(orderNights * orderForm.price).toFixed(2)} (${orderNights} night${orderNights > 1 ? 's' : ''})`
+                                        : 'Select valid dates'}
+                                </p>
+
+                                <div style={{ display: 'flex', gap: '10px' }}>
+                                    <button type="button" onClick={() => setOrderForm(null)} style={{ flex: 1, padding: '10px', background: 'transparent', border: '1px solid #cbd5e1', borderRadius: '6px', cursor: 'pointer', fontWeight: '500' }}>
+                                        Cancel
+                                    </button>
+                                    <button type="submit" disabled={placing} style={{ flex: 1, padding: '10px', background: '#3b82f6', color: '#fff', border: 'none', borderRadius: '6px', cursor: placing ? 'not-allowed' : 'pointer', fontWeight: '600', opacity: placing ? 0.6 : 1 }}>
+                                        {placing ? 'Placing...' : 'Place Order'}
+                                    </button>
+                                </div>
+                            </>
+                        )}
+                    </form>
                 </div>
             )}
         </div>

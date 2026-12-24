@@ -1,5 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { callApi } from '../services/api';
+import { QRCodeCanvas } from 'qrcode.react';
+
+const ORDER_URL = 'https://dzitalinfo-products.com/dzitalinfo-hotel-restaurant-system/rest/order-self/mpdggnaz_mvinnhotel/TABLE%20-%201?service=Dine%20in';
+const getOrderUrl = (roomNo) => `${ORDER_URL}&room=${encodeURIComponent(roomNo)}`;
 
 export default function RoomsInventory() {
     const [rooms, setRooms] = useState([]);
@@ -16,6 +20,7 @@ export default function RoomsInventory() {
     // Delete Modal state
     const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
     const [roomToDelete, setRoomToDelete] = useState(null);
+	 const [qrRoom, setQrRoom] = useState(null);
 
     const [error, setError] = useState('');
     const [success, setSuccess] = useState('');
@@ -163,8 +168,21 @@ export default function RoomsInventory() {
     };
 
     // Export to PDF / Print A4 format
-    const exportToPDF = () => {
+        const exportToPDF = () => {
         window.print();
+    };
+
+    const copyLink = async () => {
+        await navigator.clipboard.writeText(getOrderUrl(qrRoom.room_number));
+        window.alert('Link copied!');
+    };
+
+    const downloadQR = () => {
+        const canvas = document.getElementById('room-qr-canvas');
+        const link = document.createElement('a');
+        link.href = canvas.toDataURL('image/png');
+        link.download = `room_${qrRoom.room_number}_qr.png`;
+        link.click();
     };
 
     return (
@@ -285,6 +303,25 @@ export default function RoomsInventory() {
                 </div>
             )}
 
+                        {qrRoom && (
+                <div className="no-print" style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.5)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000 }}>
+                    <div style={{ background: 'var(--card-bg)', color: 'var(--text-color)', padding: '25px', borderRadius: '12px', width: '100%', maxWidth: '380px', textAlign: 'center' }}>
+                        <h3 style={{ marginTop: 0 }}>QR Code for Room {qrRoom.room_number}</h3>
+                        <div style={{ background: '#fff', display: 'inline-block' }}>
+                                                        <QRCodeCanvas id="room-qr-canvas" value={getOrderUrl(qrRoom.room_number)} size={220} marginSize={4} />
+                        </div>
+                        <p style={{ wordBreak: 'break-all', fontSize: '13px' }}>
+                            <a href={getOrderUrl(qrRoom.room_number)} target="_blank" rel="noreferrer">{getOrderUrl(qrRoom.room_number)}</a>
+                        </p>
+                        <div style={{ display: 'flex', gap: '10px', justifyContent: 'center' }}>
+                            <button type="button" onClick={copyLink} style={{ padding: '10px 14px', background: '#4f46e5', color: '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer' }}>Copy Link</button>
+                            <button type="button" onClick={downloadQR} style={{ padding: '10px 14px', background: '#16a34a', color: '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer' }}>Download PNG</button>
+                            <button type="button" onClick={() => setQrRoom(null)} style={{ padding: '10px 14px', background: '#9ca3af', color: '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer' }}>Close</button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
             {/* Existing Rooms Full Width Table Card */}
             <div style={{ background: 'var(--card-bg)', padding: '20px', borderRadius: '12px', border: '1px solid var(--border-color)', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.05)', width: '100%', boxSizing: 'border-box' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px', flexWrap: 'wrap', gap: '10px' }}>
@@ -309,13 +346,14 @@ export default function RoomsInventory() {
                                     <th style={{ padding: '12px', textAlign: 'left' }}>Type</th>
                                     <th style={{ padding: '12px', textAlign: 'right' }}>Price (₹)</th>
                                     <th style={{ padding: '12px', textAlign: 'center' }}>Status</th>
-                                    <th style={{ padding: '12px', textAlign: 'center' }} className="no-print">Actions</th>
+<th style={{ padding: '12px', textAlign: 'center' }} className="no-print">QR Code</th>
+<th style={{ padding: '12px', textAlign: 'center' }} className="no-print">Actions</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 {filteredRooms.length === 0 ? (
                                     <tr>
-                                        <td colSpan="5" style={{ textAlign: 'center', padding: '30px', color: '#64748b' }}>No rooms found matching search.</td>
+                                        <td colSpan="6" style={{ textAlign: 'center', padding: '30px', color: '#64748b' }}>No rooms found matching search.</td>
                                     </tr>
                                 ) : (
                                     filteredRooms.map(room => (
@@ -333,8 +371,13 @@ export default function RoomsInventory() {
                                                     background: room.status === 'available' ? '#dcfce7' : room.status === 'occupied' ? '#fee2e2' : '#f3f4f6',
                                                     color: room.status === 'available' ? '#166534' : room.status === 'occupied' ? '#991b1b' : '#374151'
                                                 }}>
-                                                    {room.status === 'occupied' ? 'Occupied' : room.status === 'available' ? 'Available' : room.status}
+                                                                                                       {room.status === 'occupied' ? 'Occupied' : room.status === 'available' ? 'Available' : room.status}
                                                 </span>
+                                            </td>
+                                            <td style={{ padding: '8px', textAlign: 'center' }} className="no-print">
+                                                <div onClick={() => setQrRoom(room)} title="Show QR" style={{ cursor: 'pointer', display: 'inline-block', background: '#fff', padding: '4px' }}>
+                                                    <QRCodeCanvas value={getOrderUrl(room.room_number)} size={56} />
+                                                </div>
                                             </td>
                                             <td style={{ padding: '12px', textAlign: 'center' }} className="no-print">
                                                 <div style={{ display: 'flex', gap: '8px', justifyContent: 'center' }}>

@@ -1,9 +1,8 @@
-//const API_BASE_URL = 'http://localhost/dzitalinfo-hotel-rooms-bookings-api/api';
-
+// const API_BASE_URL = 'http://localhost/dzitalinfo-hotel-rooms-bookings-api/api';
 const API_BASE_URL = 'https://dzitalinfo-products.com/dzitalinfo-hotel-restaurant-system/dzitalinfo-hotel-restaurant-system-api/api';
 
-export const callApi = async (action, data = {}) => {
-  const targetUrl = `${API_BASE_URL}?module=hotel&action=${encodeURIComponent(action)}`;
+export const callApi = async (action, data = {}, module = 'hotel') => {
+  const targetUrl = `${API_BASE_URL}?module=${encodeURIComponent(module)}&action=${encodeURIComponent(action)}`;
 
   // Retrieve user session to auto-inject client_code (database name)
   let clientCode = '';
@@ -17,8 +16,9 @@ export const callApi = async (action, data = {}) => {
     console.error("Error reading hotel_user from localStorage", e);
   }
 
-  // Combine action, client_code, and user payload data
+  // Combine module, action, client_code, and user payload data
   const payload = {
+    module,
     action,
     client_code: clientCode,
     ...data,

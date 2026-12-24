@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Routes, Route, Navigate, useNavigate } from 'react-router-dom';
+import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { ThemeProvider } from './context/ThemeContext';
 import Login from './pages/Login';
 import Header from './components/Header';
@@ -18,6 +18,8 @@ import PaymentHistory from './pages/PaymentHistory';
 import AddPayment from './pages/AddPayment';
 import CompanyDetails from './components/CompanyDetails';
 import EditBooking from './components/EditBooking';
+import GuestOtpLogin from './pages/GuestOtpLogin';
+import OnlineOrders from './pages/OnlineOrders';
 import './index.css';
 
 export default function App() {
@@ -27,6 +29,7 @@ export default function App() {
     });
     
     const navigate = useNavigate();
+	const location = useLocation();
 
     const handleLoginSuccess = (userData) => {
         setUser(userData);
@@ -39,7 +42,26 @@ export default function App() {
         localStorage.removeItem('hotel_user');
         navigate('/');
     };
-
+   // Guest QR flow: admin login avasaram ledu
+const isGuestPath = ['/guest-login', '/guest-calendar', '/guest-bookings'].some(p => location.pathname.includes(p));
+if (isGuestPath) {
+    const isGuestVerified = !!localStorage.getItem('hotel_guest');
+    return (
+        <ThemeProvider>
+            <Routes>
+                <Route path="/guest-login" element={<GuestOtpLogin />} />
+                <Route
+                    path="/guest-calendar"
+                    element={isGuestVerified ? <RoomCalendar /> : <Navigate to="/guest-login" replace />}
+                />
+				<Route
+    path="/guest-bookings"
+    element={isGuestVerified ? <Bookings /> : <Navigate to="/guest-login" replace />}
+/>
+            </Routes>
+        </ThemeProvider>
+    );
+}
    
    // Customer view detection logic: Trigger if ?view=customer is in URL OR if the path contains /viewbooking/ (even if logged out)
     const queryParams = new URLSearchParams(window.location.search);
@@ -91,6 +113,7 @@ export default function App() {
                             <Route path="/payment-history" element={<PaymentHistory />} />
                             <Route path="/add-payment" element={<AddPayment />} />
                             <Route path="/company-details" element={<CompanyDetails />} />
+                            <Route path="/online-orders" element={<OnlineOrders />} />
                             <Route path="*" element={<Navigate to="/dashboard" replace />} />
                         </Routes>
                     </main>
