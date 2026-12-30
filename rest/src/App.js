@@ -36,6 +36,7 @@ import IngredientItemWise from "./pages/IngredientItemWise";
 import IngredientLedger from "./pages/IngredientLedger";
 import AccountLedger from "./pages/AccountLedger";
 import DiscountApprovals from "./pages/DiscountApprovals";
+import Coupons from "./pages/Coupons";
 import ProtectedRoute from "./components/ProtectedRoute"; // Import ProtectedRoute
 import ReprintReport from "./pages/ReprintReport";
 import GstReport from "./pages/GstReport";
@@ -59,7 +60,6 @@ function NotFound() {
   );
 }
 
-// 🛰️ GLOBAL API NETWORK INTERCEPTOR COMPONENT
 // 🛰️ GLOBAL API NETWORK INTERCEPTOR COMPONENT
 function GlobalFetchInterceptor() {
   const { clientCode } = useAuth();
@@ -137,7 +137,7 @@ function App() {
           path="track-my-kots/:clientCode/:tableName"
           element={<TrackMyKots />}
         />
-      
+
         <Route path="kots-dashboard/:branch" element={<KotsDashboard />} />
         <Route path="bill-print/:transaction_number" element={<BillPrint />} />
         <Route path="/receipt/:transaction_number" element={<Receipt />} />
@@ -168,6 +168,14 @@ function App() {
           }
         />
         <Route
+          path="/coupons"
+          element={
+            <ProtectedRoute>
+              <Coupons />
+            </ProtectedRoute>
+          }
+        />
+        <Route
           path="/orders"
           element={
             <ProtectedRoute>
@@ -175,7 +183,7 @@ function App() {
             </ProtectedRoute>
           }
         />
-		<Route path="/menu/:clientCode" element={<MenuPage />} />
+        <Route path="/menu/:clientCode" element={<MenuPage />} />
         <Route
           path="/checkout"
           element={
@@ -427,7 +435,6 @@ function App() {
         {/* 🚫 Catch-all: anything not matched above shows a proper 404
             instead of a blank screen. */}
         <Route path="*" element={<NotFound />} />
-
       </Routes>
     </AuthProvider>
   );
