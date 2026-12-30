@@ -493,17 +493,55 @@ useEffect(() => {
   const handleChange = (e) =>
     setBilling({ ...billing, [e.target.name]: e.target.value });
 
-  const handleApplyCoupon = () => {
-    if (billing.couponCode.toLowerCase() === "welcome100") {
-      setBilling({ ...billing, couponDiscount: 100 });
-      setModalMessage("🎉 Coupon applied: ₹100 off");
-      setCouponApplied(true);
-    } else {
-      setBilling({ ...billing, couponDiscount: 0 });
-      setModalMessage("❌ Invalid coupon");
+  const handleApplyCoupon = async () => {
+    const code = String(billing.couponCode || "").trim().toUpperCase();
+    if (!code) {
+      setModalMessage("❌ Enter a coupon code");
+      setModalVisible(true);
+      return;
+    }
+
+    try {
+      const params = new URLSearchParams({
+        key: "dzital_key",
+        pswd: "Hibujji@123",
+        transac: "validate_coupon",
+        code,
+        subtotal: String(subtotal || 0),
+        mobile: String(billing.mobile || ""),
+        customer_id: String(selectedAccount || ""),
+        branch: String(branch || ""),
+      });
+
+      const res = await fetch(`${API_BASE}?${params.toString()}`);
+      const data = await res.json();
+
+      if (data?.status === "ok") {
+        const discAmt = Number(data.discount_amount || 0);
+        setBilling((p) => ({
+          ...p,
+          couponCode: data.code || code,
+          couponDiscount: discAmt,
+        }));
+        setCouponApplied(true);
+        setModalMessage(`🎉 ${data.message || `Coupon applied: ₹${discAmt.toFixed(2)} off`}`);
+      } else {
+        setBilling((p) => ({ ...p, couponDiscount: 0 }));
+        setCouponApplied(false);
+        setModalMessage(`❌ ${data?.message || "Invalid coupon"}`);
+      }
+    } catch (err) {
+      console.error("Coupon validation failed:", err);
+      setBilling((p) => ({ ...p, couponDiscount: 0 }));
       setCouponApplied(false);
+      setModalMessage("❌ Could not validate coupon");
     }
     setModalVisible(true);
+  };
+
+  const handleRemoveCoupon = () => {
+    setBilling((p) => ({ ...p, couponCode: "", couponDiscount: 0 }));
+    setCouponApplied(false);
   };
 
   const handleDiscountChange = (val) => {
@@ -1602,23 +1640,33 @@ const roomNumber = useMemo(() => {
                   </div>
 
                   <div className="col-span-2 flex flex-col sm:flex-row gap-2">
-                    <input
-                      type="text"
-                      name="couponCode"
-                      value={billing.couponCode}
-                      onChange={handleChange}
-                      placeholder="Enter Coupon Code"
-                      readOnly={couponApplied}
-                      className={`flex-1 bg-gray-50 text-gray-900 border border-gray-300 p-2.5 rounded-lg text-sm shadow-xs focus:outline-none ${couponApplied ? "opacity-60 cursor-not-allowed" : ""}`}
-                    />
+                  <input
+                    type="text"
+                    name="couponCode"
+                    value={billing.couponCode}
+                    onChange={handleChange}
+                    placeholder="Enter Coupon Code"
+                    readOnly={couponApplied}
+                    className={`flex-1 bg-gray-50 text-gray-900 border border-gray-300 p-2.5 rounded-lg text-sm shadow-xs focus:outline-none ${couponApplied ? "opacity-60 cursor-not-allowed" : ""}`}
+                  />
+                  {!couponApplied ? (
                     <button
+                      type="button"
                       onClick={handleApplyCoupon}
-                      disabled={couponApplied}
                       className="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg text-sm font-semibold shadow-sm"
                     >
                       Apply
                     </button>
-                  </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleRemoveCoupon}
+                      className="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-lg text-sm font-semibold shadow-sm"
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
 
                                    <div className="col-span-2 grid grid-cols-2 gap-2 mt-1">
                     <div>

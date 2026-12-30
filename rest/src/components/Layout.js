@@ -21,6 +21,7 @@ import {
   Banknote,
   ShoppingBag,
   BadgeCheck,
+  TicketPercent,
   CircleCheck,
   Network,
   CookingPot,
@@ -57,6 +58,7 @@ function MenuGroup({ title, children }) {
 function Layout({ children }) {
   const { username, logout, loginType, branch, clientCode } = useAuth();
   const role = String(loginType ?? localStorage.getItem("loginType") ?? "");
+  const isSuperAdmin = role === "1";
   const location = useLocation();
   const dropdownRef = useRef(null);
   const navigate = useNavigate();
@@ -196,14 +198,14 @@ function Layout({ children }) {
       <>
         {navItem(<LayoutDashboard size={16} />, "Dashboard", "/dashboard")}
 
-        {["1", "2", "3"].includes(loginType) && (
+        {["1", "2", "3"].includes(role) && (
           <div className="relative">
             {dropBtn(<TbDeviceImacCog size={16} />, "Master Data", "master")}
             {openDropdown === "master" && (
               <div className="absolute left-0 top-full mt-2 z-50">
                 <div className="bg-white text-black rounded-xl shadow-2xl border border-gray-200 p-5 min-w-[720px] grid grid-cols-3 gap-10 font-semibold">
                   <MenuGroup title="Administration">
-                    {loginType === "1" && (
+                    {isSuperAdmin && (
                       <MenuItem
                         variant="mega"
                         icon={<Building size={16} />}
@@ -212,7 +214,7 @@ function Layout({ children }) {
                         className="text-black hover:text-blue-900"
                       />
                     )}
-                    {["1", "2"].includes(loginType) && (
+                    {["1", "2"].includes(role) && (
                       <MenuItem
                         variant="mega"
                         icon={<FaCity size={16} />}
@@ -235,7 +237,7 @@ function Layout({ children }) {
                       to="/accounts"
                       className="text-black hover:text-blue-900"
                     />
-                    {["1", "2"].includes(loginType) && (
+                    {["1", "2"].includes(role) && (
                       <MenuItem
                         variant="mega"
                         icon={<TiGroup size={16} />}
@@ -244,7 +246,7 @@ function Layout({ children }) {
                         className="text-black hover:text-blue-900"
                       />
                     )}
-                    {["1", "2"].includes(loginType) && (
+                    {["1", "2"].includes(role) && (
                       <MenuItem
                         variant="mega"
                         icon={<BadgeCheck size={16} />}
@@ -253,6 +255,15 @@ function Layout({ children }) {
                         className="text-black hover:text-blue-900"
                       />
                     )}
+                    {["1", "2"].includes(role) && (
+                    <MenuItem
+                      variant="mega"
+                      icon={<TicketPercent size={16} />}
+                      text="Coupons"
+                      to="/coupons"
+                      className="text-black hover:text-blue-900"
+                    />
+                  )}
                   </MenuGroup>
                   <MenuGroup title="Operations">
                     <MenuItem
@@ -344,14 +355,14 @@ function Layout({ children }) {
         </a>
 
         {navItem(<LuSoup size={16} />, "Kitchen", "/kots-by-kitchen")}
-        {loginType !== "4" && navItem(<CreditCard size={16} />, "Checkout", "/checkout")}
+        {role !== "4" && navItem(<CreditCard size={16} />, "Checkout", "/checkout")}
         {navItem(<Banknote size={16} />, "Payments", "/payments")}
 
         <div className="relative">
           {dropBtn(<FileText size={16} />, "Reports", "reports")}
           {openDropdown === "reports" && (
             <div className="absolute left-0 top-full mt-2 z-50 bg-white border border-gray-200 rounded-xl shadow-xl py-2 min-w-[220px] font-semibold">
-              {["1", "2"].includes(loginType) && (
+              {["1", "2"].includes(role) && (
                 <a
                   href="/kots"
                   onClick={(e) => {
@@ -393,7 +404,7 @@ function Layout({ children }) {
                 Sales
               </a>
 
-              {["1", "2"].includes(loginType) && (
+              {["1", "2"].includes(role) && (
                 <>
                   <a
                     href="/reprint-report"
@@ -432,7 +443,7 @@ function Layout({ children }) {
                 </>
               )}
 
-              {["1", "2", "3"].includes(loginType) && (
+              {["1", "2", "3"].includes(role) && (
                 <div
                   className="relative"
                   onMouseEnter={() => setIngredientSubMenu(true)}
@@ -494,7 +505,7 @@ function Layout({ children }) {
                 </div>
               )}
 
-              {["1", "2"].includes(loginType) && (
+              {["1", "2"].includes(role) && (
                 <>
                   {[
                     { icon: <ScrollText size={15} />, text: "TimeWise Sales", to: "/time-wise-sales" },
@@ -590,11 +601,11 @@ function Layout({ children }) {
                   </div>
                   <div className="border-t border-gray-100 mt-2 pt-1">
                     <p className="text-black text-xs font-semibold">
-                      {loginType === "1"
+                      {role === "1"
                         ? "Super Admin"
-                        : loginType === "2"
+                        : role === "2"
                         ? "Admin"
-                        : loginType === "3"
+                        : role === "3"
                         ? "Manager"
                         : "Staff"}
                     </p>
@@ -625,7 +636,7 @@ function Layout({ children }) {
           <div className="bg-white text-gray-900 flex flex-col space-y-0.5 p-3 border-t border-gray-200 md:hidden shadow-lg font-semibold">
             <MenuItem icon={<LayoutDashboard size={17} />} text="Dashboard" to="/dashboard" />
 
-            {["1", "2", "3"].includes(loginType) && (
+            {["1", "2", "3"].includes(role) && (
               <>
                 <button
                   onClick={() => toggleDropdown("master")}
@@ -642,23 +653,31 @@ function Layout({ children }) {
                 </button>
                 {openDropdown === "master" && (
                   <div className="pl-4 space-y-0.5 border-l border-gray-200 ml-2 font-semibold">
-                    {loginType === "1" && (
+                    {isSuperAdmin && (
                       <MenuItem icon={<Building size={16} />} text="Company" to="/company" className="text-black" />
                     )}
-                    {["1", "2"].includes(loginType) && (
+                    {["1", "2"].includes(role) && (
                       <MenuItem icon={<FaCity size={16} />} text="Branches" to="/branches" className="text-black" />
                     )}
                     <MenuItem icon={<Wallet size={16} />} text="PaymentModes" to="/payment-modes" className="text-black" />
                     <MenuItem icon={<FaRegIdCard size={16} />} text="Accounts" to="/accounts" className="text-black" />
                     <MenuItem icon={<Network size={16} />} text="Origins" to="/origins" className="text-black" />
-                    {["1", "2"].includes(loginType) && (
+                    {["1", "2"].includes(role) && (
                       <MenuItem icon={<TiGroup size={16} />} text="Logins" to="/logins" className="text-black" />
                     )}
-                    {["1", "2"].includes(loginType) && (
+                    {["1", "2"].includes(role) && (
                       <MenuItem
                         icon={<BadgeCheck size={16} />}
                         text="Discount Approvals"
                         to="/discount-approvals"
+                        className="text-black"
+                      />
+                    )}
+                    {isSuperAdmin && (
+                      <MenuItem
+                        icon={<TicketPercent size={16} />}
+                        text="Coupons"
+                        to="/coupons"
                         className="text-black"
                       />
                     )}
@@ -706,7 +725,7 @@ function Layout({ children }) {
               to="/kots-by-kitchen"
               className="flex items-center gap-2 py-2 px-2 rounded hover:bg-gray-100 transition-colors cursor-pointer text-sm text-gray-900 font-bold"
             />
-            {loginType !== "4" && (
+            {role !== "4" && (
               <MenuItem
                 icon={<CreditCard size={17} />}
                 text="Checkout"
@@ -736,17 +755,17 @@ function Layout({ children }) {
             </button>
             {openDropdown === "reports" && (
               <div className="pl-4 space-y-0.5 border-l border-gray-200 ml-2 font-semibold">
-                {["1", "2"].includes(loginType) && (
+                {["1", "2"].includes(role) && (
                   <MenuItem icon={<ClipboardList size={16} />} text="KOT" to="/kots" className="text-black" />
                 )}
 
                 <MenuItem icon={<ClipboardList size={16} />} text="Sales" to="/sales" className="text-black" />
 
-                {["1", "2"].includes(loginType) && (
+                {["1", "2"].includes(role) && (
                   <MenuItem icon={<FileText size={16} />} text="GST Report" to="/gst-report" className="text-black" />
                 )}
 
-                {["1", "2", "3"].includes(loginType) && (
+                {["1", "2", "3"].includes(role) && (
                   <>
                     <button
                       onClick={() => setIngredientSubMenu(!ingredientSubMenu)}
@@ -784,7 +803,7 @@ function Layout({ children }) {
                   </>
                 )}
 
-                {["1", "2"].includes(loginType) && (
+                {["1", "2"].includes(role) && (
                   <>
                     <MenuItem
                       icon={<ScrollText size={16} />}
