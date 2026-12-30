@@ -636,37 +636,65 @@ useEffect(() => {
     kotItems.forEach((item) => {
       const name = (item.item_name || "").trim();
       const qty = Number(item.item_qty || 0);
-    const rawFieldPrice = Number(item[itemPriceField] ?? 0);
-    const fallbackPrice =
-      Number(item.item_price ?? item.rate ?? 0) ||
-      (qty > 0 ? Number(item.total_amount || 0) / qty : 0);
-    const price = rawFieldPrice > 0 ? rawFieldPrice : fallbackPrice;
+      const rawFieldPrice = Number(item[itemPriceField] ?? 0);
+      const fallbackPrice =
+        Number(item.item_price ?? item.rate ?? 0) ||
+        (qty > 0 ? Number(item.total_amount || 0) / qty : 0);
+      const price = rawFieldPrice > 0 ? rawFieldPrice : fallbackPrice;
+
+      const rowTaxable = Number(
+        item.total_taxable_value || qty * Number(item.item_taxable_price || 0) || 0,
+      );
+      const rowTax = Number(
+        item.total_tax_value || qty * Number(item.item_tax_value || 0) || 0,
+      );
+      const rowGross = Number(item.total_amount || qty * fallbackPrice || 0);
+      const taxRate = Number(item.item_tax || 0);
+
+      let calcTaxable = rowTaxable;
+      let calcTax = rowTax;
+
+      if (gstEnabled && calcTaxable === 0 && calcTax === 0 && rowGross > 0) {
+        if (taxRate > 0) {
+          calcTaxable = rowGross / (1 + taxRate / 100);
+          calcTax = rowGross - calcTaxable;
+        } else {
+          calcTaxable = rowGross;
+        }
+      }
+
       if (!map[name]) {
-      map[name] = {
-        ...item,
-        item_name: name,
-        item_qty: qty,
-        unit_price: price,
-        total_amount: qty * price,
-      };
-    } else {
-      map[name].item_qty += qty;
-      map[name].total_amount += qty * price;
-    }
+        map[name] = {
+          ...item,
+          item_name: name,
+          item_qty: qty,
+          unit_price: price,
+          total_amount: qty * price,
+          _taxable: calcTaxable,
+          _tax: calcTax,
+          _gross: rowGross,
+        };
+      } else {
+        map[name].item_qty += qty;
+        map[name].total_amount += qty * price;
+        map[name]._taxable += calcTaxable;
+        map[name]._tax += calcTax;
+        map[name]._gross += rowGross;
+      }
     });
     return Object.values(map);
-  }, [kotItems, itemPriceField]);
+  }, [kotItems, itemPriceField, gstEnabled]);
 
   const taxable_value = gstEnabled
-    ? groupedKotItems.reduce((s, i) => s + Number(i.total_taxable_value || (i.item_qty * Number(i.item_taxable_price || 0)) || 0), 0)
+    ? groupedKotItems.reduce((s, i) => s + Number(i._taxable || 0), 0)
     : 0;
   const tax_value = gstEnabled
-    ? groupedKotItems.reduce((s, i) => s + Number(i.total_tax_value || (i.item_qty * Number(i.item_tax_value || 0)) || 0), 0)
+    ? groupedKotItems.reduce((s, i) => s + Number(i._tax || 0), 0)
     : 0;
 
-  const subtotal = gstEnabled 
-    ? taxable_value + tax_value 
-    : groupedKotItems.reduce((s, i) => s + Number(i.total_amount || 0), 0);
+  const subtotal = gstEnabled
+    ? taxable_value + tax_value
+    : groupedKotItems.reduce((s, i) => s + Number(i._gross || i.total_amount || 0), 0);
 
   const discountAmount = (subtotal * Number(billing.discount || 0)) / 100;
 
