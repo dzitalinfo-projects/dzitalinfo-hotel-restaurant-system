@@ -313,6 +313,17 @@ useEffect(() => {
       : data?.status === "success"
         ? data.data
         : [];
+    // Exclude cancelled KOTs (status 6 / cancelled flag / customer-cancelled remark)
+    list = list.filter((i) => {
+      const runningStatus = Number(i.kot_running_status ?? 0);
+      const remark = String(i.remark_prod || "").toLowerCase();
+      const isCancelled =
+        runningStatus === 6 ||
+        String(i.is_cancelled ?? "") === "1" ||
+        remark.startsWith("cancelled by customer");
+      return !isCancelled;
+    });
+
     if (orderRef) {
       list = list.filter((i) => String(i.kot_status ?? "0") === "0");
     }
@@ -672,6 +683,15 @@ useEffect(() => {
   const groupedKotItems = useMemo(() => {
     const map = {};
     kotItems.forEach((item) => {
+      const runningStatus = Number(item.kot_running_status ?? 0);
+      const remark = String(item.remark_prod || "").toLowerCase();
+      if (
+        runningStatus === 6 ||
+        String(item.is_cancelled ?? "") === "1" ||
+        remark.startsWith("cancelled by customer")
+      ) {
+        return;
+      }
       const name = (item.item_name || "").trim();
       const qty = Number(item.item_qty || 0);
       const rawFieldPrice = Number(item[itemPriceField] ?? 0);

@@ -182,6 +182,11 @@ function KotsByLogins() {
           Number(item.self_order) === 1 ||
           String(item.source || "").toLowerCase() === "self_order";
 
+        const remark = item.remark_prod || "";
+        const isCancelled =
+          rawStatus === 6 ||
+          String(remark).toLowerCase().startsWith("cancelled by customer");
+
         return {
           sno: index + 1,
           table_name: item.table_name,
@@ -191,10 +196,10 @@ function KotsByLogins() {
           customer_name: item.customer_name || "",
           mobile: item.mobile || "",
           item_name: item.item_name,
-          remark_prod: item.remark_prod || "",
+          remark_prod: remark,
           item_qty: item.item_qty,
-          kot_running_status: displayStatus,
-          raw_status: rawStatus,
+          kot_running_status: isCancelled ? "Cancelled" : displayStatus,
+          raw_status: isCancelled ? 6 : rawStatus,
           initiated: item.kot_time,
           received: item.recieved_time,
           delivered: item.delivered_time,
@@ -666,7 +671,11 @@ function KotsByLogins() {
         Header: "Transfer Table",
         Cell: ({ row }) => {
           const r = row.original;
-          const isCancelled = r.raw_status === 5 || r.raw_status === 6;
+          const isCancelled =
+          r.raw_status === 5 ||
+          r.raw_status === 6 ||
+          String(r.remark_prod || "").toLowerCase().startsWith("cancelled by customer");
+
 
           return (
             <button
@@ -714,10 +723,13 @@ function KotsByLogins() {
       },
 
       {
-        Header: "Actions",
+Header: "Actions",
         Cell: ({ row }) => {
           const r = row.original;
           const type = Number(loginType);
+          const isCustomerCancelled =
+            r.raw_status === 6 ||
+            String(r.remark_prod || "").toLowerCase().startsWith("cancelled by customer");
 
           if (r.raw_status === 5) {
             return (
@@ -726,7 +738,7 @@ function KotsByLogins() {
               </span>
             );
           }
-          if (r.raw_status === 6) {
+          if (isCustomerCancelled) {
             return (
               <span className="px-2.5 py-1 text-xs bg-red-100 text-red-700 border border-red-300 rounded font-semibold">
                 Cancelled

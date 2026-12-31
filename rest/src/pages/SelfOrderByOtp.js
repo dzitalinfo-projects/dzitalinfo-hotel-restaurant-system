@@ -55,6 +55,11 @@ function SelfOrderByOtp() {
   const [nameError, setNameError] = useState("");
   const [verifiedName, setVerifiedName] = useState("");
   const [showSuccessPopup, setShowSuccessPopup] = useState(false);
+  const [lastOrderRef, setLastOrderRef] = useState("");
+  const [placedOrderItems, setPlacedOrderItems] = useState([]);
+  const [cancelSecondsLeft, setCancelSecondsLeft] = useState(0);
+  const [cancellingKey, setCancellingKey] = useState(null); // "whole" or kot_id
+  const [popupNotice, setPopupNotice] = useState("");
 
   const { clientCode } = useParams();
   const location = useLocation();
@@ -239,6 +244,22 @@ const verifyLockedTable = async (lock) => {
 
   const isValidMobile = (val) => /^[6-9]\d{9}$/.test(val.trim());
 
+  // Send the OTP SMS directly from the browser
+  const triggerFrontendSms = async ({ mobile, otp }) => {
+    const params = new URLSearchParams({
+      key: "dzital_key",
+      pswd: "Hibujji@123",
+      transac: "check_otp",
+      mobile,
+      otp,
+    });
+    // no-cors: the request is sent, but the reply cannot be read
+    await fetch(
+      `https://dzitalinfo.com/dzital_restaurant/navy_api?${params.toString()}`,
+      { mode: "no-cors" }
+    );
+  };
+
     const handleSendOtp = async () => {
       setOtpError("");
       if (customerName.trim().length < 2) {
@@ -257,15 +278,20 @@ const verifyLockedTable = async (lock) => {
         `${API_BASE}?key=dzital_key&pswd=Hibujji@123&transac=send_otp&mobile=${mobileNumber.trim()}&client_code=${clientCode}&module=rest`
       );
       const data = await res.json();
-      if (data.status === "sent") {
+
+      if (data.status === "sms_from_browser" && data.otp) {
+        await triggerFrontendSms({
+          mobile: mobileNumber.trim(),
+          otp: data.otp,
+        });
         setOtpSent(true);
         setResendIn(30);
-        if (data.dev_otp) alert("DEV OTP: " + data.dev_otp); // remove in production
-      } else {
-        setOtpSent(true);
-        setResendIn(0);
-        setOtpError(data.message || "Could not send OTP. Enter OTP if you have it.");
+        return;
       }
+
+      setOtpSent(true);
+      setResendIn(0);
+      setOtpError(data.message || "Could not send OTP.");
     } catch {
       setOtpSent(true);
       setResendIn(0);
@@ -720,9 +746,45 @@ const handleSelectTable = (table) => {
       setPreviousOrders([]);
       setProcessing(false);
 
+      const snapshot = kotItems.map((item, idx) => ({
+        id: `temp-${idx}`,
+        kot_id: null,
+        item_name: item.name,
+        item_qty: item.quantity,
+        item_price: parseFloat(item.price || 0),
+        status: "Placed",
+      }));
+
+      setLastOrderRef(orderRef);
+      setPlacedOrderItems(snapshot);
+      setPopupNotice("");
+      setCancelSecondsLeft(60);
       setShowSuccessPopup(true);
 
       fetchTables();
+
+      try {
+        const kotRes = await fetch(
+          `${API_BASE}?key=dzital_key&pswd=Hibujji@123&table=get_kot_by_order_ref&transac=get&order_ref=${encodeURIComponent(
+            orderRef
+          )}&branch=${encodeURIComponent(branch)}&client_code=${clientCode}`
+        );
+        const kotData = await kotRes.json();
+        if (Array.isArray(kotData) && kotData.length > 0) {
+          setPlacedOrderItems(
+            kotData.map((r) => ({
+              id: r.id,
+              kot_id: r.id,
+              item_name: r.item_name,
+              item_qty: r.item_qty,
+              item_price: parseFloat(r.item_price || 0),
+              status: Number(r.kot_running_status) === 5 ? "Cancelled" : "Placed",
+            }))
+          );
+        }
+      } catch {
+        // Keep snapshot if lookup fails
+      }
     } catch (error) {
       console.error("Error sending KOT to server:", error);
       setProcessing(false);
@@ -742,6 +804,61 @@ const handleSelectTable = (table) => {
         parseFloat(i.item_qty || 0) * parseFloat(i.item_price || 0)),
     0
   );
+
+  useEffect(() => {
+    if (!showSuccessPopup || cancelSecondsLeft <= 0) return;
+    const t = setTimeout(() => setCancelSecondsLeft((s) => s - 1), 1000);
+    return () => clearTimeout(t);
+  }, [showSuccessPopup, cancelSecondsLeft]);
+
+ const handleCancelOrderOrItem = async (kotId = null) => {
+    if (!lastOrderRef || !branch || cancellingKey !== null) return;
+    if (cancelSecondsLeft <= 0) return;
+
+    const key = kotId ? kotId : "whole";
+    setCancellingKey(key);
+    setPopupNotice("");
+    try {
+      const kotParam = kotId ? `&kot_id=${encodeURIComponent(kotId)}` : "";
+      const res = await fetch(
+        `${API_BASE}?key=dzital_key&pswd=Hibujji@123&transac=self_order_cancel&order_ref=${encodeURIComponent(
+          lastOrderRef
+        )}&branch=${encodeURIComponent(branch)}&mobile=${encodeURIComponent(
+          verifiedMobile
+        )}${kotParam}&client_code=${clientCode}`,
+        { method: "POST" }
+      );
+      const data = await res.json();
+
+      if (data.status === "cancelled") {
+        if (!kotId || Number(data.remaining_active) === 0) {
+          clearLock();
+          setShowSuccessPopup(false);
+          setCancelSecondsLeft(0);
+          setLastOrderRef("");
+          setPlacedOrderItems([]);
+          setPopupNotice("");
+          fetchTables();
+        } else {
+          setPlacedOrderItems((prev) =>
+            prev.map((row) =>
+              row.kot_id === kotId ? { ...row, status: "Cancelled" } : row
+            )
+          );
+          setPopupNotice("Item cancelled.");
+        }
+      } else {
+        setCancelSecondsLeft(0);
+        setPopupNotice(
+          data.message || "60-second window over — cancellation is no longer allowed."
+        );
+      }
+    } catch {
+      setPopupNotice("Network error while cancelling. Please try again.");
+    } finally {
+      setCancellingKey(null);
+    }
+  };
 
   const renderAlreadyOrdered = () => {
     if (!selectedTable) return null;
@@ -1325,7 +1442,7 @@ const handleSelectTable = (table) => {
             ) : (
               <>
                 <p className="text-xs text-gray-500 text-center mb-3">
-                  OTP sent to {mobileNumber}{" "}
+                  {otpError ? "Mobile:" : "OTP sent to"} {mobileNumber}{" "}
                   <button
                     onClick={handleChangeMobile}
                     className="text-blue-600 underline ml-1 cursor-pointer"
@@ -1378,12 +1495,91 @@ const handleSelectTable = (table) => {
       {/* ✅ ORDER SUCCESS POPUP */}
       {showSuccessPopup && (
         <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white border border-gray-200 p-6 rounded-2xl w-80 shadow-2xl text-center">
-            <h2 className="text-2xl font-extrabold text-emerald-600 mb-3">✅ Order Placed</h2>
-            <p className="text-gray-700 mb-4">Your order has been placed successfully.</p>
+          <div className="bg-white border border-gray-200 p-5 rounded-2xl w-full max-w-md shadow-2xl">
+            <h2 className="text-2xl font-extrabold text-emerald-600 text-center">
+              ✅ Order Placed
+            </h2>
+            <p className="text-gray-600 text-sm text-center mt-1">
+              Your order has been placed successfully.
+            </p>
+
+            <div className="mt-3 mb-3 text-center space-y-2">
+              {cancelSecondsLeft > 0 ? (
+                <span className="inline-block bg-amber-50 border border-amber-300 text-amber-900 text-xs font-extrabold px-3 py-1.5 rounded-full">
+                  ⏱ Cancel window: {cancelSecondsLeft}s left
+                </span>
+              ) : (
+                <span className="inline-block bg-gray-100 text-gray-600 text-xs font-bold px-3 py-1.5 rounded-full">
+                  60s window over — cancellation disabled
+                </span>
+              )}
+              {popupNotice && (
+                <div className="bg-red-50 border border-red-200 text-red-800 text-xs font-semibold px-3 py-2 rounded-xl">
+                  {popupNotice}
+                </div>
+              )}
+            </div>
+
+            <div className="max-h-56 overflow-y-auto border border-gray-200 rounded-xl divide-y divide-gray-100 mb-3">
+              {placedOrderItems.map((row) => {
+                const isCancelled = row.status === "Cancelled";
+                const canCancelItem =
+                  cancelSecondsLeft > 0 && !isCancelled && row.kot_id !== null;
+                return (
+                  <div
+                    key={row.id}
+                    className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div
+                        className={`font-bold truncate ${
+                          isCancelled ? "line-through text-gray-400" : "text-gray-900"
+                        }`}
+                      >
+                        {row.item_name}
+                      </div>
+                      <div className="text-[11px] text-gray-500">
+                        Qty: {row.item_qty} · ₹
+                        {(Number(row.item_qty) * Number(row.item_price)).toFixed(2)}
+                      </div>
+                    </div>
+
+                    {isCancelled ? (
+                      <span className="text-[10px] font-bold bg-gray-200 text-gray-600 px-2 py-1 rounded">
+                        Cancelled
+                      </span>
+                    ) : (
+                      cancelSecondsLeft > 0 && (
+                        <button
+                          onClick={() => handleCancelOrderOrItem(row.kot_id)}
+                          disabled={!canCancelItem || cancellingKey !== null}
+                          className="shrink-0 bg-red-600 hover:bg-red-700 disabled:bg-gray-300 text-white text-[11px] font-extrabold px-2.5 py-1 rounded-lg cursor-pointer"
+                        >
+                          {cancellingKey === row.kot_id ? "..." : "Cancel"}
+                        </button>
+                      )
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {cancelSecondsLeft > 0 && (
+              <button
+                onClick={() => handleCancelOrderOrItem(null)}
+                disabled={cancellingKey !== null}
+                className="w-full mb-2 bg-red-600 hover:bg-red-700 disabled:bg-gray-400 text-white py-2.5 rounded-xl text-xs font-extrabold transition cursor-pointer"
+              >
+                {cancellingKey === "whole"
+                  ? "Cancelling Whole Order..."
+                  : `Cancel Whole Order (${cancelSecondsLeft}s)`}
+              </button>
+            )}
+
             <button
-                onClick={() => {
+              onClick={() => {
                 setShowSuccessPopup(false);
+                setPopupNotice("");
                 const t = lockedTable?.tableName;
                 const r = String(urlRoom || lockedTable?.roomNo || "").trim();
                 if (t) {
@@ -1393,7 +1589,7 @@ const handleSelectTable = (table) => {
                   );
                 }
               }}
-              className="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 rounded-xl font-extrabold transition cursor-pointer"
+              className="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 rounded-xl text-xs font-extrabold transition cursor-pointer"
             >
               OK
             </button>
