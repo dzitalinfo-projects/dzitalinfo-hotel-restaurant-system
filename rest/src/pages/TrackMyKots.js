@@ -7,6 +7,7 @@ function TrackMyKots() {
   const [data, setData] = useState([]);
   const [loading, setLoading] = useState(true);
   const [lastUpdated, setLastUpdated] = useState(null);
+  const [nowTick, setNowTick] = useState(Date.now());
 
   const navigate = useNavigate();
   const { clientCode, tableName } = useParams();
@@ -22,6 +23,7 @@ function TrackMyKots() {
   const [cancelScope, setCancelScope] = useState("item"); // "item" | "kot"
   const [cancelRemark, setCancelRemark] = useState("");
   const [cancelling, setCancelling] = useState(false);
+  const [cancelNotice, setCancelNotice] = useState("");
 
   // name + mobile saved when the customer verified with OTP
   const customer = (() => {
@@ -49,7 +51,8 @@ function TrackMyKots() {
     2: "Accepted",
     3: "Ready",
     4: "Served",
-    5: "Cancel",
+    5: "Waiting for Admin Approval",
+    6: "Cancelled",
   };
 
   const statusColors = {
@@ -57,7 +60,7 @@ function TrackMyKots() {
     Accepted: "bg-emerald-600",
     Ready: "bg-blue-600",
     Served: "bg-emerald-600",
-    Cancel: "bg-red-600",
+    Cancelled: "bg-red-600",
     "Waiting for Admin Approval": "bg-amber-600",
   };
 
@@ -138,6 +141,8 @@ function TrackMyKots() {
         return;
       }
 
+      
+
       const rows = Array.isArray(result.data) ? result.data : [];
       if (!result || result.status !== "success") {
         console.error("Invalid API response format:", result);
@@ -146,30 +151,42 @@ function TrackMyKots() {
         return;
       }
 
-      const formattedData = rows.map((item, index) => ({
-        sno: index + 1,
-        table_name: item.table_name,
-        item_name: item.item_name,
-        item_qty: item.item_qty,
-        item_price: Number(item.item_price || 0),
-        line_total: Number(item.item_price || 0) * Number(item.item_qty || 0),
-        kot_running_status:
-          parseInt(item.kot_running_status, 10) === 5
+      const formattedData = rows.map((item, index) => {
+        const rawStatus = parseInt(item.kot_running_status, 10);
+        const remark = item.remark_prod || "";
+        const isCancelled =
+          rawStatus === 6 ||
+          String(remark).toLowerCase().startsWith("cancelled by customer");
+
+        return {
+          sno: index + 1,
+          table_name: item.table_name,
+          item_name: item.item_name,
+          item_qty: item.item_qty,
+          item_price: Number(item.item_price || 0),
+          line_total: Number(item.item_price || 0) * Number(item.item_qty || 0),
+          kot_running_status: isCancelled
+            ? "Cancelled"
+            : rawStatus === 5
             ? "Waiting for Admin Approval"
-            : statusMap[item.kot_running_status] || "Unknown",
-        raw_status: parseInt(item.kot_running_status, 10),
-        raw_id: item.id,
-        order_ref: item.order_ref,
-        remark_prod: item.remark_prod || "",
-      }));
+            : statusMap[rawStatus] || "Unknown",
+          raw_status: rawStatus,
+          is_cancelled: isCancelled,
+          raw_id: item.id,
+          order_ref: item.order_ref,
+          remark_prod: remark,
+          kot_date: item.kot_date || "",
+          kot_time: item.kot_time || "",
+        };
+      });
 
            setData(formattedData); // Overwrite old data
       setKotRoom(String(rows.find((r) => r.room)?.room || ""));
 
-      if (rows.length > 0) {
+if (rows.length > 0) {
         hadOrdersRef.current = true;
-      } else if (hadOrdersRef.current) {
-        // table was settled at checkout: release it and show all tables again
+      } else if (hadOrdersRef.current || customer.token) {
+        // table was settled at checkout (or already closed before reload): release lock
         try {
           localStorage.removeItem(`selfOrderTableLock:${clientCode}`);
         } catch {}
@@ -194,17 +211,27 @@ function TrackMyKots() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tableName, branch, clientCode]);
 
+  useEffect(() => {
+    const t = setInterval(() => setNowTick(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  const getSecondsLeft = (row, nowMs) => {
+    if (!row?.kot_date) return 0;
+    const placedMs = new Date(`${row.kot_date}T${row.kot_time || "00:00:00"}`).getTime();
+    if (Number.isNaN(placedMs)) return 0;
+    return Math.max(0, 60 - Math.floor((nowMs - placedMs) / 1000));
+  };
+
     // customer can cancel only if their OTP token was saved in the table lock
   const canCancelOnline = !!(customer.token && customer.mobile);
 
   // items of the same KOT that can still be cancelled (Placed / Accepted / Ready)
   const cancellableInKot = (row) =>
-    data.filter(
-      (r) =>
-        r.order_ref === row?.order_ref && r.raw_status >= 1 && r.raw_status <= 3
-    );
+    data.filter((r) => r.order_ref === row?.order_ref && r.raw_status === 1);
 
   const openCancel = (row) => {
+    setCancelNotice("");
     setCancelModal({ show: true, row });
     setCancelScope("item");
     setCancelRemark("");
@@ -213,59 +240,54 @@ function TrackMyKots() {
   const closeCancel = () => {
     setCancelModal({ show: false, row: null });
     setCancelRemark("");
+    setCancelNotice("");
   };
 
   const confirmCancel = async () => {
     const row = cancelModal.row;
     if (!row) return;
+    if (Number(row.raw_status) !== 1) {
+      setCancelNotice("Order has already been accepted by the kitchen. Cancellation is not allowed.");
+      return;
+    }
+    if (getSecondsLeft(row, Date.now()) <= 0) {
+      setCancelNotice("60-second cancellation window has expired. Cancellation is not allowed.");
+      return;
+    }
     if (!cancelRemark.trim()) {
-      alert("Please enter a reason for cancellation.");
+      setCancelNotice("Please enter a reason for cancellation.");
       return;
     }
     setCancelling(true);
+    setCancelNotice("");
     try {
+      const kotParam =
+        cancelScope === "item" && row.raw_id
+          ? `&kot_id=${encodeURIComponent(row.raw_id)}`
+          : "";
       const res = await fetch(
-        `${API_BASE}?key=dzital_key&pswd=Hibujji@123&transac=customer_cancel_kot&mobile=${encodeURIComponent(
+        `${API_BASE}?key=dzital_key&pswd=Hibujji@123&transac=self_order_cancel&order_ref=${encodeURIComponent(
+          row.order_ref
+        )}&branch=${encodeURIComponent(branch)}&mobile=${encodeURIComponent(
           customer.mobile
-        )}&otp_token=${encodeURIComponent(
-          customer.token
-        )}&client_code=${encodeURIComponent(clientCode)}&branch=${encodeURIComponent(branch)}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            scope: cancelScope,
-            kot_id: row.raw_id,
-            order_ref: row.order_ref,
-            remark: cancelRemark.trim(),
-            customer_name: customer.name,
-          }),
-        }
+        )}${kotParam}&remark_prod=${encodeURIComponent(
+          cancelRemark.trim()
+        )}&client_code=${encodeURIComponent(clientCode)}`,
+        { method: "POST" }
       );
       const result = await res.json();
-      closeCancel();
 
-      if (result.status === "success") {
-        if (result.cancelled === 0 && result.pending_approval === 0) {
-          alert("These items can no longer be cancelled (already served or cancelled).");
-        } else if (result.pending_approval > 0) {
-          alert(
-            result.cancelled > 0
-              ? `${result.cancelled} item(s) cancelled. ${result.pending_approval} item(s) already accepted by the kitchen were sent to admin for approval.`
-              : "Already accepted by the kitchen. Cancel request sent to admin for approval."
-          );
-        } else {
-          alert("Cancelled successfully.");
-        }
+      if (result.status === "cancelled") {
+        closeCancel();
         fetchKots();
-      } else if (result.message === "Mobile not verified") {
-        alert("Your verification expired. Please go to Order Again and verify your mobile once more.");
       } else {
-        alert(result.message || "Could not cancel. Please try again.");
+        setCancelNotice(
+          result.message || "60-second cancellation window has expired. Cancellation is not allowed."
+        );
       }
     } catch (e) {
       console.error("Cancel error:", e);
-      alert("Network error. Try again.");
+      setCancelNotice("Network error. Try again.");
     } finally {
       setCancelling(false);
     }
@@ -307,14 +329,11 @@ function TrackMyKots() {
         id: "action",
         Cell: ({ row }) => {
           const r = row.original;
-          if (r.raw_status === 5) {
-            return (
-              <span className="text-[10px] font-bold text-amber-700">
-                Awaiting admin
-              </span>
-            );
-          }
-          if (r.raw_status >= 4 || !canCancelOnline) {
+          const secsLeft = getSecondsLeft(r, nowTick);
+          const canCancelNow =
+            canCancelOnline && r.raw_status === 1 && secsLeft > 0;
+
+          if (!canCancelNow) {
             return <span className="text-gray-300">-</span>;
           }
           return (
@@ -322,22 +341,22 @@ function TrackMyKots() {
               onClick={() => openCancel(r)}
               className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[10px] font-extrabold cursor-pointer"
             >
-              Cancel
+              Cancel ({secsLeft}s)
             </button>
           );
         },
       },
     ],
-     [canCancelOnline]
+    [canCancelOnline, nowTick]
   );
 
   const tableInstance = useTable({ columns, data });
   const { getTableProps, getTableBodyProps, headerGroups, rows, prepareRow } =
     tableInstance;
 
-  // Cancelled items (status 5) are not part of the bill
+  // Cancelled items are not part of the bill
   // waiting-for-admin items stay in the bill until the admin approves
-  const billItems = data;
+  const billItems = data.filter((r) => !r.is_cancelled);
   const totalQty = billItems.reduce((s, r) => s + Number(r.item_qty || 0), 0);
   const itemsTotal = billItems.reduce((s, r) => s + r.line_total, 0);
 
@@ -536,6 +555,12 @@ function TrackMyKots() {
               rows={3}
               className="w-full border border-gray-300 bg-gray-50 rounded-lg p-2.5 text-xs text-gray-900 focus:outline-none focus:ring-2 focus:ring-red-200"
             />
+
+            {cancelNotice && (
+              <div className="mt-2.5 bg-red-50 border border-red-200 text-red-800 text-xs font-semibold px-3 py-2 rounded-lg">
+                {cancelNotice}
+              </div>
+            )}
 
             <div className="flex justify-end gap-2 mt-4">
               <button
