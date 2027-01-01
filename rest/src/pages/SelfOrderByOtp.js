@@ -4,6 +4,7 @@ import { FaTable, FaSearch } from "react-icons/fa";
 import { MdAdd } from "react-icons/md";
 import { useNavigate, useParams, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
+import CancelOtpModal from "./CancelOtpModal";
 
 // A real seated table is named "Table ..." (Table 1a, Table 2b, etc.).
 // Everything else in the `tables` list (Tiffins, Self Service, TakeAway,
@@ -60,6 +61,7 @@ function SelfOrderByOtp() {
   const [cancelSecondsLeft, setCancelSecondsLeft] = useState(0);
   const [cancellingKey, setCancellingKey] = useState(null); // "whole" or kot_id
   const [popupNotice, setPopupNotice] = useState("");
+  const [otpCancel, setOtpCancel] = useState(null);
 
   const { clientCode } = useParams();
   const location = useLocation();
@@ -811,21 +813,22 @@ const handleSelectTable = (table) => {
     return () => clearTimeout(t);
   }, [showSuccessPopup, cancelSecondsLeft]);
 
- const handleCancelOrderOrItem = async (kotId = null) => {
+ const handleCancelOrderOrItem = async (kotId, token) => {
     if (!lastOrderRef || !branch || cancellingKey !== null) return;
-    if (cancelSecondsLeft <= 0) return;
+    
 
     const key = kotId ? kotId : "whole";
     setCancellingKey(key);
     setPopupNotice("");
     try {
       const kotParam = kotId ? `&kot_id=${encodeURIComponent(kotId)}` : "";
+      const tokenParam = `&otp_token=${encodeURIComponent(token)}`;
       const res = await fetch(
         `${API_BASE}?key=dzital_key&pswd=Hibujji@123&transac=self_order_cancel&order_ref=${encodeURIComponent(
           lastOrderRef
         )}&branch=${encodeURIComponent(branch)}&mobile=${encodeURIComponent(
           verifiedMobile
-        )}${kotParam}&client_code=${clientCode}`,
+        )}${kotParam}${tokenParam}&client_code=${clientCode}`,
         { method: "POST" }
       );
       const data = await res.json();
@@ -1551,7 +1554,7 @@ const handleSelectTable = (table) => {
                     ) : (
                       cancelSecondsLeft > 0 && (
                         <button
-                          onClick={() => handleCancelOrderOrItem(row.kot_id)}
+                          onClick={() => setOtpCancel({ kotId: row.kot_id })}
                           disabled={!canCancelItem || cancellingKey !== null}
                           className="shrink-0 bg-red-600 hover:bg-red-700 disabled:bg-gray-300 text-white text-[11px] font-extrabold px-2.5 py-1 rounded-lg cursor-pointer"
                         >
@@ -1566,7 +1569,7 @@ const handleSelectTable = (table) => {
 
             {cancelSecondsLeft > 0 && (
               <button
-                onClick={() => handleCancelOrderOrItem(null)}
+                onClick={() => setOtpCancel({ kotId: null })}
                 disabled={cancellingKey !== null}
                 className="w-full mb-2 bg-red-600 hover:bg-red-700 disabled:bg-gray-400 text-white py-2.5 rounded-xl text-xs font-extrabold transition cursor-pointer"
               >
@@ -1595,6 +1598,16 @@ const handleSelectTable = (table) => {
             </button>
           </div>
         </div>
+      )}
+
+      {otpCancel && (
+        <CancelOtpModal
+          mobile={verifiedMobile}
+          clientCode={clientCode}
+          title={otpCancel.kotId ? "Cancel Item" : "Cancel Whole Order"}
+          onClose={() => setOtpCancel(null)}
+          onVerified={(token) => handleCancelOrderOrItem(otpCancel.kotId, token)}
+        />
       )}
     </div>
   );
