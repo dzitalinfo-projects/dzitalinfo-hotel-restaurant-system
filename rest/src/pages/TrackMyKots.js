@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { API_BASE } from "../api/config";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { useTable } from "react-table";
+import CancelOtpModal from "./CancelOtpModal";
 
 function TrackMyKots() {
   const [data, setData] = useState([]);
@@ -24,6 +25,7 @@ function TrackMyKots() {
   const [cancelRemark, setCancelRemark] = useState("");
   const [cancelling, setCancelling] = useState(false);
   const [cancelNotice, setCancelNotice] = useState("");
+  const [askOtp, setAskOtp] = useState(false);
 
   // name + mobile saved when the customer verified with OTP
   const customer = (() => {
@@ -258,19 +260,26 @@ if (rows.length > 0) {
       setCancelNotice("Please enter a reason for cancellation.");
       return;
     }
-    setCancelling(true);
     setCancelNotice("");
+    setAskOtp(true);
+  };
+
+  // Runs after the OTP is verified
+  const doCancel = async (token) => {
+    const row = cancelModal.row;
+    setCancelling(true);
     try {
       const kotParam =
         cancelScope === "item" && row.raw_id
           ? `&kot_id=${encodeURIComponent(row.raw_id)}`
           : "";
+      const tokenParam = `&otp_token=${encodeURIComponent(token)}`;
       const res = await fetch(
         `${API_BASE}?key=dzital_key&pswd=Hibujji@123&transac=self_order_cancel&order_ref=${encodeURIComponent(
           row.order_ref
         )}&branch=${encodeURIComponent(branch)}&mobile=${encodeURIComponent(
           customer.mobile
-        )}${kotParam}&remark_prod=${encodeURIComponent(
+        )}${kotParam}${tokenParam}&remark_prod=${encodeURIComponent(
           cancelRemark.trim()
         )}&client_code=${encodeURIComponent(clientCode)}`,
         { method: "POST" }
@@ -581,6 +590,15 @@ if (rows.length > 0) {
           </div>
         </div>
       )}
+      {askOtp && (
+      <CancelOtpModal
+        mobile={customer.mobile}
+        clientCode={clientCode}
+        title="Cancel Order"
+        onClose={() => setAskOtp(false)}
+        onVerified={doCancel}
+      />
+    )}
     </div>
   );
 }
