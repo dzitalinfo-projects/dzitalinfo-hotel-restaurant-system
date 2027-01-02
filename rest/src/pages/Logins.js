@@ -14,6 +14,7 @@ import * as XLSX from "xlsx";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import { useAuth } from "../context/AuthContext";
+import LoginQrButton from "../components/LoginQrButton";
 import FaceCapture from "./FaceCapture";
 
 function Logins() {
@@ -99,7 +100,7 @@ const fetchLogins = async () => {
           login_name: item.login_name,
           login_password: item.login_password || "",
           login_type: typeObj ? typeObj.name : item.login_type,
-          login_status: item.login_status === "1" ? "Active" : "Inactive",
+          login_status: String(item.login_status) === "1" ? "Active" : "Inactive",
           branch_name: branchObj ? branchObj.name : item.branch,
           raw_login_type: item.login_type,
           raw_login_status: item.login_status,
@@ -156,11 +157,12 @@ const fetchLogins = async () => {
         Header: "Actions",
         Cell: ({ row }) => (
           <div className="flex gap-2">
+              <LoginQrButton name={row.original.login_name} password={row.original.login_password} />
             <button
               className="px-2 py-1 bg-yellow-500 text-white rounded hover:bg-yellow-600"
               onClick={() => {
                 setModal({ open: true, type: "edit", row: row.original });
-                setSelectedLoginType(row.original.raw_login_type);
+                setSelectedLoginType(String(row.original.raw_login_type));
                 // preselect courses if editing
                 if (row.original.raw_course_name) {
                   setSelectedCourses(row.original.raw_course_name.split(","));
