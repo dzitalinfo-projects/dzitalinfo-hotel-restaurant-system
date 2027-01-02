@@ -86,6 +86,7 @@ function ServiceTypes() {
         sno: item.id,
         srno: index + 1,
         name: item.name,
+        sort_order: Number(item.sort_order || 0),
         online_order_status:
           item.online_order_status === undefined || item.online_order_status === null
             ? 1
@@ -159,6 +160,7 @@ function ServiceTypes() {
       }
 
       cols.push(
+        { Header: "Order", accessor: "sort_order" },
         { Header: "S.No", accessor: "srno" },
         { Header: "Service Type Name", accessor: "name" },
         {
@@ -247,9 +249,11 @@ function ServiceTypes() {
 
     const form = e.target;
     const name = form.name.value;
+    const sort_order = Number(form.sort_order.value || 0);
 
     const payload = {
       name,
+      sort_order,
       online_order_status:
         modal.type === "edit" ? modal.row.online_order_status : 1,
     };
@@ -602,7 +606,7 @@ function ServiceTypes() {
                 {modal.type === "add" ? "Add Service Type" : "Edit Service Type"}
               </h2>
               <form onSubmit={handleSubmit} className="flex flex-col gap-2">
-                <input
+                                <input
                   type="text"
                   name="name"
                   placeholder="Service Type Name"
@@ -610,6 +614,14 @@ function ServiceTypes() {
                   required
                   className="p-2 border rounded"
                   ref={inputRef}
+                />
+                <input
+                  type="number"
+                  name="sort_order"
+                  min="1"
+                  placeholder="Order (1, 2, 3...)"
+                  defaultValue={modal.row?.sort_order || ""}
+                  className="p-2 border rounded"
                 />
                 <div className="flex justify-end gap-2 mt-2">
                   <button

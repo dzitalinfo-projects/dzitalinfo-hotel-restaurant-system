@@ -130,6 +130,32 @@ function Login() {
     await completeLoginSession({ userId, userName, userType, userBranch }, company);
   };
 
+  const finishLogin = async (result, name) => {
+    const userRow = JSON.parse(result.data)[0] || {};
+    const userId = userRow.id ?? 0;
+    const userType = userRow.login_type != null ? String(userRow.login_type) : "";
+    const userBranch = userRow.branch || "";
+
+    // fetch fresh company data to check renewal
+    let company = null;
+    try {
+      const cr = await fetch(
+        `${API_BASE}?key=${encodeURIComponent(API_KEY)}&pswd=${encodeURIComponent(API_PSWD)}&table=company&transac=get&client_code=${encodeURIComponent(clientCode)}`
+      );
+      const cj = await cr.json();
+      if (cj.status === "ok" && cj.data?.length > 0) company = cj.data[0];
+    } catch (err) {
+      console.error("Renewal check failed:", err);
+    }
+
+    if (company?.biometric_enabled === "Yes" && company?.biometric_type === "Face Recognition") {
+      setPendingFace({ userId, userName: name, userType, userBranch, company });
+      return;
+    }
+
+    await completeLoginSession({ userId, userName: name, userType, userBranch }, company);
+  };
+
   const handleLogin = async (e) => {
     e.preventDefault();
     setError("");
@@ -141,46 +167,12 @@ function Login() {
       const response = await fetch(loginUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          login_name: username,
-          login_password: password,
-        }),
+        body: JSON.stringify({ login_name: username, login_password: password }),
       });
-
       const result = await response.json();
 
       if (result.status === "ok") {
-        const parsed = JSON.parse(result.data);
-        const userRow = parsed[0] || {};
-        const userId = userRow.id ?? 0;
-        const userType = userRow.login_type != null ? String(userRow.login_type) : "";
-        const userBranch = userRow.branch || "";
-
-        // fetch fresh company data to check renewal
-        let company = null;
-        try {
-          const cr = await fetch(
-            `${API_BASE}?key=${encodeURIComponent(API_KEY)}&pswd=${encodeURIComponent(API_PSWD)}&table=company&transac=get&client_code=${encodeURIComponent(clientCode)}`
-          );
-          const cj = await cr.json();
-          if (cj.status === "ok" && cj.data?.length > 0) company = cj.data[0];
-        } catch (err) {
-          console.error("Renewal check failed:", err);
-        }
-
-        const isFaceEnabled =
-          company?.biometric_enabled === "Yes" &&
-          company?.biometric_type === "Face Recognition";
-
-        if (isFaceEnabled) {
-          setPendingFace({ userId, userName: username, userType, userBranch, company });
-          return;
-        }
-
-        await completeLoginSession(
-          { userId, userName: username, userType, userBranch },
-          company
-        );
+        await finishLogin(result, username);
       } else {
         setError("Invalid username, password, or client workspace code ❌");
       }
@@ -191,6 +183,49 @@ function Login() {
       setLoading(false);
     }
   };
+
+  /* ===== QR LOGIN: #client=xxx&u=name&p=password ===== */
+  const qrUsed = useRef(false);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.hash.slice(1));
+    const client = params.get("client");
+    const u = params.get("u");
+    const p = params.get("p");
+    if (!client || !u || !p || qrUsed.current) return;
+
+    if (clientCode !== client) {
+      setClientCode(client);
+      return; // runs again once clientCode is set
+    }
+    qrUsed.current = true;
+    window.history.replaceState(window.history.state, "", window.location.pathname);
+    setUsername(u);
+    setPassword(p);
+
+    (async () => {
+      setLoading(true);
+      try {
+        const res = await fetch(
+          `${API_BASE}?key=${encodeURIComponent(API_KEY)}&pswd=${encodeURIComponent(API_PSWD)}&transac=check_login&client_code=${encodeURIComponent(client)}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ login_name: u, login_password: p }),
+          }
+        );
+        const result = await res.json();
+        if (result.status === "ok") await finishLogin(result, u);
+        else setError("This QR is old or the user is inactive ❌");
+      } catch (err) {
+        console.error("QR login error:", err);
+        setError("Server communications failed. Please check your network.");
+      } finally {
+        setLoading(false);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clientCode]);
 
   const getAppBasePath = () => {
     const pathname = window.location.pathname.replace(/\/+$/, "");

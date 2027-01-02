@@ -211,9 +211,12 @@ const [settlement, setSettlement] = useState({
         const data = await res.json();
 
         if (Array.isArray(data) && data.length > 0) {
-          setBranchInfo(data[0]);
+          const info = Object.fromEntries(
+            Object.entries(data[0]).map(([k, v]) => [k, v === null ? v : String(v)])
+          );
+          setBranchInfo(info);
 
-          if (data[0].service_type_show === "0") {
+          if (info.service_type_show === "0") {
             setSelectedService({
               id: "normal",
               name: "Normal",
